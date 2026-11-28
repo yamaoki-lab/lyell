@@ -19,6 +19,8 @@ type Backend interface {
 	//
 	// Store は同じ sum への Put を待たせずに呼ぶので, 同じ sum への Put が同時に来ることがある. 確定する時に sum の blob が既にあれば, 置き換えずに false と nil を返す. 同じ sum への Put がほぼ同時に来ても, true を返すのは1つだけにする. 保存先を共有する別のプロセスからの Put に対しても, できる限りこれを保つ (できない場合は, 実装のコメントに書く).
 	//
+	// 成功時は, 新規に置いたかどうかによらず, 保存先が提供する永続化の保証を満たす.
+	//
 	// opts は, Store が先に CheckPutOptions で検証してから渡す.
 	Put(ctx context.Context, sum Sum, data io.Reader, opts ...PutOption) (created bool, err error)
 	// CheckPutOptions は, 書き込まずにオプションだけを検証する. サポートしないオプションがあれば *UnsupportedOptionError を返す. 未知の種類は, 必須 (Required が true) なら拒否し, 任意なら無視する.
@@ -27,6 +29,8 @@ type Backend interface {
 	Open(ctx context.Context, sum Sum) (io.ReadCloser, error)
 	// Size は, sum の blob のバイト数を返す. 存在しなければ fs.ErrNotExist をラップしたエラーを返す. 存在するかだけを知りたい呼び出し側のために, Store が Exists を提供する.
 	Size(ctx context.Context, sum Sum) (int64, error)
+	// Sync は, 存在を確認済みの blob の名前を, 保存先が対応する範囲で永続化する.
+	Sync(ctx context.Context, sum Sum) error
 }
 
 // Store は, Backend をラップし, 書き込む中身が名前の SHA-256 と一致するかを検証する.
@@ -51,7 +55,7 @@ func (e *MismatchError) Error() string {
 
 // Put は, data を sum の blob として書き込み, この呼び出しで blob を新規に作成したかを返す. data の SHA-256 が sum と一致しなければ, 何も保存せずに *MismatchError を返す.
 //
-// sum の blob が既に存在する時も, 呼び出し側の計算を信頼せずに data を最後まで読んで検証する. 検証せずに成功を返すと, 名前と異なる中身が保存されていないのに, 保存できたと誤認されるため. この時はディスクに書き込まず, false を返す. 転送そのものを省略したい時は, 先に Exists で確認する.
+// sum の blob が既に存在する時も, 呼び出し側の計算を信頼せずに data を最後まで読んで検証する. 検証せずに成功を返すと, 名前と異なる中身は保存されていないのに, 保存できたと誤認されるため. この時は中身を書き直さず, 検証後に名前を永続化して false を返す. 転送そのものを省略したい時は, 先に Exists で確認する.
 //
 // 同じ sum への Put も, 互いに待たない. 先の Put の転送が止まっても, 後から来た Put はそれを待たずに書き込める. どちらも書き込んだ場合は, Backend が確定する時に既にあるかを判定し, 後から確定した方は置き換えずに false を返す. そのため, 同じ sum への Put がほぼ同時に来ても, true を返すのは1つだけになる (保存先を共有する別のプロセスとの間でどこまで保つかは, Backend の実装による). 呼び出し側が Exists で確認してから Put しても, この保証は変わらない.
 //
@@ -66,8 +70,10 @@ func (s *Store) Put(ctx context.Context, sum Sum, data io.Reader, opts ...PutOpt
 	}
 	v := &verifyingReader{r: data, h: sha256.New(), want: sum}
 	if ok {
-		_, err := io.Copy(io.Discard, v)
-		return false, err
+		if _, err := io.Copy(io.Discard, v); err != nil {
+			return false, err
+		}
+		return false, s.Sync(ctx, sum)
 	}
 	return s.backend.Put(ctx, sum, v, opts...)
 }
@@ -85,6 +91,11 @@ func (s *Store) Open(ctx context.Context, sum Sum) (io.ReadCloser, error) {
 // Size は, sum の blob のバイト数を返す. 存在しなければ fs.ErrNotExist をラップしたエラーを返す.
 func (s *Store) Size(ctx context.Context, sum Sum) (int64, error) {
 	return s.backend.Size(ctx, sum)
+}
+
+// Sync は, 存在を確認済みの blob の名前を永続化する. 保証の範囲は Backend による.
+func (s *Store) Sync(ctx context.Context, sum Sum) error {
+	return s.backend.Sync(ctx, sum)
 }
 
 // Exists は, sum の blob が既に存在するかを返す.

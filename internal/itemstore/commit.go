@@ -57,9 +57,9 @@ type NewRevision struct {
 //
 // 統合でなく, From が間引かれていない時, blob, body (記録時刻, 作成者, blob のフィールドを除く), 親以外のリンクが From と全て同じなら, 何も記録せずに ErrUnchanged を返す. リンクだけを変えた revision は記録する.
 //
-// 中身のバイト列 (blob) は, CreateItem と同じく, 先に書き込んでから記録する. 拒否した時や記録に失敗した時は, 書き込んだ blob が孤立して残る. どこからも参照されない blob は無害で, 後の GC で回収できる.
+// 中身のバイト列 (blob) は, CreateItem と同じく, 存在を確認し, 名前を永続化してから記録する. From と同じ blob は再同期しない. Data を指定した時は, Put が名前を永続化する. 拒否した時や記録に失敗した時は, 書き込んだ blob が孤立して残る. どこからも参照されない blob は無害で, 後の GC で回収できる.
 func (s *Store) CommitRevision(ctx context.Context, r NewRevision) (ID, error) {
-	r, err := s.prepareRevision(ctx, r)
+	r, err := s.prepareRevision(ctx, r, true)
 	if err != nil {
 		return ID{}, err
 	}
@@ -111,7 +111,7 @@ func (s *Store) CommitRevision(ctx context.Context, r NewRevision) (ID, error) {
 func (s *Store) ValidateCommitRevision(ctx context.Context, r NewRevision) (Revision, error) {
 	// prepareRevision は読み取り用接続を自分で取るので, トランザクションを始める前に呼ぶ. 接続を1本持ったまま呼ぶと, 同時に呼ばれた数が読み取り用接続の数に達した時に全てが止まる. 種類は変わらず item も消えないので, 先に読んでも結果は同じ.
 	r.Data = nil
-	r, err := s.prepareRevision(ctx, r)
+	r, err := s.prepareRevision(ctx, r, false)
 	if err != nil {
 		return Revision{}, err
 	}
@@ -140,7 +140,7 @@ func (s *Store) ValidateCommitRevision(ctx context.Context, r NewRevision) (Revi
 	return Revision{ItemID: r.ItemID, Parents: parents, Links: r.Links, Content: &r.Content}, nil
 }
 
-func (s *Store) prepareRevision(ctx context.Context, r NewRevision) (NewRevision, error) {
+func (s *Store) prepareRevision(ctx context.Context, r NewRevision, recording bool) (NewRevision, error) {
 	if len(r.Parents) == 0 {
 		r.Parents = []ID{r.From}
 	}
@@ -167,7 +167,19 @@ func (s *Store) prepareRevision(ctx context.Context, r NewRevision) (NewRevision
 	if item.Kind == KindExtension {
 		return r, nil
 	}
-	size, err := s.placeBlob(ctx, r.Content.Blob, r.Data, r.PutOptions)
+	syncBlob := false
+	if recording {
+		// From が指す blob の名前は, From を記録した時に永続化済み.
+		var sameBlob bool
+		err := s.read.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM revisions WHERE id = ? AND item_id = ? AND blob_sha256 = ?)`,
+			r.From[:], r.ItemID[:], r.Content.Blob[:]).Scan(&sameBlob)
+		if err != nil {
+			return NewRevision{}, err
+		}
+		syncBlob = !sameBlob
+	}
+	size, err := s.placeBlob(ctx, r.Content.Blob, r.Data, r.PutOptions, syncBlob)
 	if err != nil {
 		return NewRevision{}, err
 	}

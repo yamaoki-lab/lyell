@@ -168,3 +168,105 @@ func TestCreateItem_PassesPutOptionsToBlobstore(t *testing.T) {
 		t.Errorf("blob を断られたのに, 行が %d 件記録された", n)
 	}
 }
+
+type failingBlobSyncBackend struct {
+	blobstore.Backend
+	err  error
+	sums []blobstore.Sum
+}
+
+func (b *failingBlobSyncBackend) Sync(_ context.Context, sum blobstore.Sum) error {
+	b.sums = append(b.sums, sum)
+	return b.err
+}
+
+func TestCreateItemAndCommitRevision_SyncBlobBeforeRecording(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+	backend := &failingBlobSyncBackend{Backend: blobstore.NewLocalStore(t.TempDir())}
+	s.blobs = blobstore.New(backend)
+	parent := newTestItem("parent")
+	item, err := s.CreateItem(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := testContent("already transferred")
+	if _, err := s.blobs.Put(ctx, content.Blob, strings.NewReader("already transferred")); err != nil {
+		t.Fatal(err)
+	}
+
+	backend.err = errors.New("sync failed")
+	for _, tc := range []struct {
+		name   string
+		record func() error
+	}{
+		{"create", func() error {
+			_, err := s.CreateItem(ctx, NewItem{Kind: KindAsset, Content: content})
+			return err
+		}},
+		{"commit", func() error {
+			_, err := s.CommitRevision(ctx, NewRevision{ItemID: item.ID, From: item.Head, Content: content})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend.sums = nil
+			if err := tc.record(); !errors.Is(err, backend.err) {
+				t.Errorf("記録の error = %v, want %v", err, backend.err)
+			}
+			if len(backend.sums) != 1 {
+				t.Errorf("Sync の回数 = %d, want 1", len(backend.sums))
+			}
+			if got := countRows(t, s); got != 2 {
+				t.Fatalf("item と revision の合計 = %d, want 2", got)
+			}
+			if got, err := s.Item(ctx, item.ID); err != nil || got.Head != item.Head {
+				t.Fatalf("Item() = %+v, %v, want head %s", got, err, item.Head)
+			}
+		})
+	}
+}
+
+func TestItemstore_SkipsBlobSyncForValidationMissingAndInheritedBlobs(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+	backend := &failingBlobSyncBackend{Backend: blobstore.NewLocalStore(t.TempDir())}
+	s.blobs = blobstore.New(backend)
+	parent := newTestItem("parent")
+	item, err := s.CreateItem(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := newTestItem("changed")
+	if _, err := s.blobs.Put(ctx, changed.Content.Blob, changed.Data); err != nil {
+		t.Fatal(err)
+	}
+
+	backend.err = errors.New("sync failed")
+	backend.sums = nil
+	if _, err := s.ValidateCreateItem(ctx, changed.Kind, changed.Extension, changed.Content, true); err != nil {
+		t.Errorf("ValidateCreateItem() error = %v, want nil", err)
+	}
+	r := NewRevision{ItemID: item.ID, From: item.Head, Content: changed.Content}
+	if _, err := s.ValidateCommitRevision(ctx, r); err != nil {
+		t.Errorf("ValidateCommitRevision() error = %v, want nil", err)
+	}
+	missing := testContent("missing")
+	if _, err := s.CreateItem(ctx, NewItem{Kind: KindAsset, Content: missing}); !errors.Is(err, ErrBlobNotFound) {
+		t.Errorf("無い blob での CreateItem() error = %v, want ErrBlobNotFound", err)
+	}
+	r.Content = parent.Content
+	r.Content.Body = bodyWith(t, "renamed")
+	head, err := s.CommitRevision(ctx, r)
+	if err != nil {
+		t.Fatalf("同じ blob での CommitRevision() error = %v, want nil", err)
+	}
+	// data を渡すと Put が名前を永続化するので, 記録する側では Sync しない.
+	uploaded := NewRevision{ItemID: item.ID, From: head, Content: testContent("new upload"), Data: strings.NewReader("new upload")}
+	if _, err := s.CommitRevision(ctx, uploaded); err != nil {
+		t.Errorf("data を渡した CommitRevision() error = %v, want nil", err)
+	}
+	if len(backend.sums) != 0 {
+		t.Errorf("Sync の回数 = %d, want 0", len(backend.sums))
+	}
+}

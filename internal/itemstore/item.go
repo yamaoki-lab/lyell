@@ -106,9 +106,9 @@ type NewItem struct {
 
 // CreateItem は, item を最初の revision と一緒に作成する. 引数が不正なら ErrInvalid を返す.
 //
-// 先に blob を書き込み (書き込みが完了した時点でディスクに永続化されている), その後で item と revision を1つのトランザクションで記録する. 逆の順にすると, 記録した後にクラッシュした場合に, 存在しない blob を指す revision が残る. この順なら, 途中でクラッシュしても孤立した blob が残るだけで, 後の GC で回収できる.
+// blob があれば, 保存先が対応する範囲で先にその名前を永続化する. item と revision は, その後, 1つのトランザクションで記録する. 逆の順にすると, 記録した後にクラッシュした場合に, 存在しない blob を指す revision が残る. この順なら, 途中でクラッシュしても孤立した blob が残るだけで, 後の GC で回収できる.
 func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
-	content, err := s.prepareNewItem(ctx, n, true)
+	content, err := s.prepareNewItem(ctx, n, true, true)
 	if err != nil {
 		return Item{}, err
 	}
@@ -153,10 +153,10 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 
 // ValidateCreateItem は, CreateItem の入力を検証し, 最初の revision の中身を返す. リンクは受け取らない (API はまだ親以外のリンクを渡さない. #42). hasBlob が false なら blob の検証を省略する. KindExtension の item は blob を持たないので, hasBlob によらず blob を検証しない.
 func (s *Store) ValidateCreateItem(ctx context.Context, kind Kind, extension string, content Content, hasBlob bool) (Content, error) {
-	return s.prepareNewItem(ctx, NewItem{Kind: kind, Extension: extension, Content: content}, hasBlob)
+	return s.prepareNewItem(ctx, NewItem{Kind: kind, Extension: extension, Content: content}, hasBlob, false)
 }
 
-func (s *Store) prepareNewItem(ctx context.Context, n NewItem, hasBlob bool) (Content, error) {
+func (s *Store) prepareNewItem(ctx context.Context, n NewItem, hasBlob, syncBlob bool) (Content, error) {
 	if err := n.Kind.validate(); err != nil {
 		return Content{}, err
 	}
@@ -172,7 +172,7 @@ func (s *Store) prepareNewItem(ctx context.Context, n NewItem, hasBlob bool) (Co
 	content := n.Content
 	content.BlobSize = 0
 	if hasBlob && n.Kind != KindExtension {
-		size, err := s.placeBlob(ctx, content.Blob, n.Data, n.PutOptions)
+		size, err := s.placeBlob(ctx, content.Blob, n.Data, n.PutOptions, syncBlob)
 		if err != nil {
 			return Content{}, err
 		}
@@ -181,10 +181,10 @@ func (s *Store) prepareNewItem(ctx context.Context, n NewItem, hasBlob bool) (Co
 	return content, nil
 }
 
-// placeBlob は, 記録の前に blob が存在することを確認し, そのサイズを返す. data があれば先に書き込み, nil なら保存済みの blob を使う. CreateItem と CommitRevision で共通の処理.
+// placeBlob は, blob が存在することを確認し, そのサイズを返す. data があれば先に書き込み, nil なら保存済みの blob を使う. 名前の永続化が必要な時は, syncBlob を true にする.
 //
 // 確認してから記録するまでの間に, blob が削除されることは考慮しない. どこからも参照されない blob を削除する GC を実装する時に, 作成直後の blob を削除しない猶予期間を設ける.
-func (s *Store) placeBlob(ctx context.Context, sum blobstore.Sum, data io.Reader, opts []blobstore.PutOption) (int64, error) {
+func (s *Store) placeBlob(ctx context.Context, sum blobstore.Sum, data io.Reader, opts []blobstore.PutOption, syncBlob bool) (int64, error) {
 	if data != nil {
 		if _, err := s.blobs.Put(ctx, sum, data, opts...); err != nil {
 			return 0, fmt.Errorf("blob の書き込みに失敗しました: %w", err)
@@ -196,6 +196,12 @@ func (s *Store) placeBlob(ctx context.Context, sum blobstore.Sum, data io.Reader
 	}
 	if err != nil {
 		return 0, fmt.Errorf("blob %s のサイズ取得に失敗しました: %w", sum, err)
+	}
+	// data を書き込んだ時は, Put が成功を返す前に名前を永続化している.
+	if syncBlob && data == nil {
+		if err := s.blobs.Sync(ctx, sum); err != nil {
+			return 0, fmt.Errorf("blob %s の名前の永続化に失敗しました: %w", sum, err)
+		}
 	}
 	return size, nil
 }

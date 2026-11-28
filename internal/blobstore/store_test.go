@@ -316,3 +316,31 @@ func TestStore_PutsOfDifferentSumsDoNotWait(t *testing.T) {
 		t.Errorf("Put(hello) error = %v, want nil", err)
 	}
 }
+
+type syncTestBackend struct {
+	Backend
+	sum Sum
+	err error
+}
+
+func (b *syncTestBackend) Sync(_ context.Context, sum Sum) error {
+	b.sum = sum
+	return b.err
+}
+
+func TestStore_PutExistingSyncsAfterVerification(t *testing.T) {
+	backend := &syncTestBackend{Backend: NewLocalStore(t.TempDir()), err: errors.New("sync failed")}
+	store := New(backend)
+	ctx := context.Background()
+	sum := sumOf("hello")
+	if created, err := store.Put(ctx, sum, strings.NewReader("hello")); !created || err != nil {
+		t.Fatalf("Put() = %v, %v, want true, nil", created, err)
+	}
+	var mismatch *MismatchError
+	if _, err := store.Put(ctx, sum, strings.NewReader("wrong")); !errors.As(err, &mismatch) || backend.sum != (Sum{}) {
+		t.Fatalf("不一致の Put() の error = %v, 同期した sum = %s, want MismatchError, ゼロ値", err, backend.sum)
+	}
+	if created, err := store.Put(ctx, sum, strings.NewReader("hello")); created || !errors.Is(err, backend.err) || backend.sum != sum {
+		t.Errorf("一致した Put() = %v, %v, 同期した sum = %s, want false, %v, %s", created, err, backend.sum, backend.err, sum)
+	}
+}
