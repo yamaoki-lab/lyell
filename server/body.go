@@ -32,12 +32,13 @@ func bodyExtensionData(body []byte) []byte {
 	return b.GetExtensionData()
 }
 
-// withName は, body の名前を name に置き換えた body を返す. 他のフィールドは, この Lyell が知らないものも含めて残す. body が nil なら, 名前だけを持つ body を作る.
-func withName(body []byte, name string) ([]byte, error) {
+// withInputFields は, body の名前と拡張機能データを置き換えた body を返す. 他のフィールドは, この Lyell が知らないものも含めて残す. body が nil なら, 指定したフィールドだけを持つ body を作る.
+func withInputFields(body []byte, name string, extensionData []byte) ([]byte, error) {
 	var b storagev1alpha1.RevisionBody
 	if err := proto.Unmarshal(body, &b); err != nil {
 		return nil, fmt.Errorf("前の revision の body を読めません: %w", err)
 	}
 	b.Name = name
+	b.ExtensionData = extensionData
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&b)
 }

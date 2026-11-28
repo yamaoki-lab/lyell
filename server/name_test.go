@@ -224,9 +224,9 @@ func TestCommitRevision_DoesNotRecheckInheritedName(t *testing.T) {
 	item := createItem(t, s, c, "r1").GetItem()
 
 	// 規則が変わる前に記録された名前の代わりに, 規則に違反する名前の revision を, itemstore に直接記録する.
-	body, err := withName(nil, "a:b")
+	body, err := withInputFields(nil, "a:b", nil)
 	if err != nil {
-		t.Fatalf("withName() error = %v, want nil", err)
+		t.Fatalf("withInputFields() error = %v, want nil", err)
 	}
 	data := "r2"
 	r2, err := s.items.CommitRevision(ctx, itemstore.NewRevision{

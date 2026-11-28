@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,15 +14,17 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 )
 
-// itemService は, ItemService の実装. itemstore を呼び, Protobuf のメッセージとの変換とエラーコードの対応だけを担う.
+// itemService は, ItemService の実装. itemstore を呼び, Protobuf のメッセージとの変換, エラーコードの対応, 拡張機能の呼び出しを担う.
 type itemService struct {
-	items *itemstore.Store
-	log   *slog.Logger
+	items      *itemstore.Store
+	log        *slog.Logger
+	extensions map[string]extension.Extension
 }
 
 func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1alpha1.CreateItemRequest]) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {
@@ -29,17 +32,27 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 	if err != nil {
 		return nil, invalidArgument("kind", err)
 	}
-	// 作成できるのは asset のみなので, 拡張機能用のフィールドは指定されていれば拒否する.
-	if req.Msg.GetExtension() != "" {
-		return nil, invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET, errors.New("asset には extension を指定できません")))
-	}
-	if len(req.Msg.GetContent().GetExtensionData()) > 0 {
-		return nil, extensionDataForAsset()
-	}
+	extensionName := req.Msg.GetExtension()
 	sha := req.Msg.GetContent().GetBlobSha256()
 	hasBlob := sha != ""
+	data := req.Msg.GetContent().GetExtensionData()
+	if kind == itemstore.KindExtension {
+		if extensionName == "" {
+			return nil, invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_REQUIRED, errors.New("拡張機能の名前が指定されていません")))
+		}
+		if hasBlob {
+			return nil, extensionBlob()
+		}
+	} else {
+		if extensionName != "" {
+			return nil, invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET, errors.New("asset には extension を指定できません")))
+		}
+		if len(data) > 0 {
+			return nil, extensionDataForAsset()
+		}
+	}
 	var sum blobstore.Sum
-	if hasBlob || !req.Msg.GetValidateOnly() {
+	if kind == itemstore.KindAsset && (hasBlob || !req.Msg.GetValidateOnly()) {
 		sum, err = parseSum(sha)
 		if err != nil {
 			return nil, invalidArgument("content.blob_sha256", err)
@@ -49,17 +62,24 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 	if err != nil {
 		return nil, err
 	}
-	body, err := withName(nil, name)
+	body, err := withInputFields(nil, name, data)
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
 	content := newContent(ctx, sum, body)
-	if req.Msg.GetValidateOnly() {
-		content, err = s.items.ValidateCreateItem(ctx, kind, "", content, hasBlob)
+	if req.Msg.GetValidateOnly() || kind == itemstore.KindExtension {
+		content, err = s.items.ValidateCreateItem(ctx, kind, extensionName, content, hasBlob)
 		if err != nil {
 			return nil, s.connectError(ctx, err)
 		}
-		item := itemToProto(itemstore.Item{Kind: kind})
+	}
+	if kind == itemstore.KindExtension {
+		if err := s.validateExtension(ctx, extensionName, itemstore.Revision{Content: &content}); err != nil {
+			return nil, err
+		}
+	}
+	if req.Msg.GetValidateOnly() {
+		item := itemToProto(itemstore.Item{Kind: kind, Extension: extensionName})
 		item.Id, item.Head = "", ""
 		preview := contentToProto(&content)
 		preview.CreateTime = nil
@@ -67,7 +87,7 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 			Item: item, Revision: &apiv1alpha1.Revision{Content: preview},
 		}), nil
 	}
-	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Content: content})
+	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Extension: extensionName, Content: content})
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
@@ -123,20 +143,26 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, err
 	}
-	// API からコミットできるのは asset のみ. 他の種類の中身の扱い (extension_data の引き継ぎ等) は, まだ決めていない. 接続もトランザクションも持たずに読む.
+	// item の種類と拡張機能名は作成時に決まり, コミットで変わらない.
 	item, err := s.items.Item(ctx, itemID)
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
-	if item.Kind != itemstore.KindAsset {
+	if item.Kind != itemstore.KindAsset && item.Kind != itemstore.KindExtension {
 		return nil, invalidArgument("item_id", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED, fmt.Errorf("%s の item には, まだ revision をコミットできません", item.Kind)))
 	}
-	if updated[extensionDataField] {
+	isExtension := item.Kind == itemstore.KindExtension
+	if isExtension && req.Msg.GetContent().GetBlobSha256() != "" {
+		return nil, extensionBlob()
+	}
+	if !isExtension && updated[extensionDataField] {
 		return nil, extensionDataForAsset()
 	}
 	var sum blobstore.Sum
-	inheritBlob, inheritName := !updated[blobSha256Field], !updated[nameField]
-	if !inheritBlob {
+	inheritBlob := !isExtension && !updated[blobSha256Field]
+	inheritName := !updated[nameField]
+	inheritData := isExtension && !updated[extensionDataField]
+	if !isExtension && !inheritBlob {
 		if sum, err = parseSum(req.Msg.GetContent().GetBlobSha256()); err != nil {
 			return nil, invalidArgument("content.blob_sha256", err)
 		}
@@ -150,7 +176,7 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	}
 	// 新しい body は expected_head の body から作り, マージでなければ中身が変わったかどうかも expected_head の中身と比べるため, 引き継ぐフィールドが無い場合も読み取る.
 	merge := len(parents) > 1
-	head, err := s.expectedHeadContent(ctx, itemID, from, inheritBlob || inheritName)
+	head, err := s.expectedHeadContent(ctx, itemID, from, inheritBlob || inheritName || inheritData)
 	if err != nil {
 		return nil, err
 	}
@@ -167,21 +193,37 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	if !inheritName {
 		name = newName
 	}
-	body, err := withName(prev, name)
+	previousData := bodyExtensionData(prev)
+	data := previousData
+	if isExtension && !inheritData {
+		data = req.Msg.GetContent().GetExtensionData()
+	}
+	body, err := withInputFields(prev, name, data)
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
+	input := itemstore.NewRevision{ItemID: itemID, From: from, Parents: parents, Content: newContent(ctx, sum, body)}
 	// 間引かれていて比べられなければ, 変わったものとして記録する.
-	if !merge && head != nil && sameInput(contentToProto(head), &apiv1alpha1.RevisionContent{BlobSha256: sum.String(), Name: name}) {
+	if !merge && head != nil && sameInput(contentToProto(head), contentToProto(&input.Content)) {
 		return nil, invalidArgument("content", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED, errors.New("expected_head の revision と中身が同じです. 統合でなければ, 変更のない revision は記録できません")))
 	}
-	input := itemstore.NewRevision{ItemID: itemID, From: from, Parents: parents, Content: newContent(ctx, sum, body)}
-	if req.Msg.GetValidateOnly() {
-		rev, err := s.items.ValidateCommitRevision(ctx, input)
+	checkExtension := isExtension && (head == nil || !bytes.Equal(previousData, data))
+	var checked itemstore.Revision
+	if req.Msg.GetValidateOnly() || checkExtension {
+		checked, err = s.items.ValidateCommitRevision(ctx, input)
 		if err != nil {
 			return nil, s.connectError(ctx, err)
 		}
-		preview := revisionToProto(rev)
+	}
+	// ValidateCommitRevision が読み取りトランザクションを閉じた後に, 拡張機能を呼ぶ.
+	// 通常のコミットはその後に書き込み接続を取り, head と親を再検査する.
+	if checkExtension {
+		if err := s.validateExtension(ctx, item.Extension, checked); err != nil {
+			return nil, err
+		}
+	}
+	if req.Msg.GetValidateOnly() {
+		preview := revisionToProto(checked)
 		preview.Id, preview.Content.CreateTime = "", nil
 		return connect.NewResponse(&apiv1alpha1.CommitRevisionResponse{Revision: preview}), nil
 	}
@@ -353,7 +395,7 @@ func parseKind(k apiv1alpha1.ItemKind) (itemstore.Kind, error) {
 	case apiv1alpha1.ItemKind_ITEM_KIND_COLLECTION:
 		return "", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED, errors.New("collection は, 一覧の形式が決まるまで作成できません"))
 	case apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION:
-		return "", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED, errors.New("extension の item は, 拡張機能を登録できるようになるまで作成できません"))
+		return itemstore.KindExtension, nil
 	case apiv1alpha1.ItemKind_ITEM_KIND_UNSPECIFIED:
 		return "", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSPECIFIED, errors.New("item の種類が指定されていません"))
 	}

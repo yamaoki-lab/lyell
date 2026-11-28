@@ -19,6 +19,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/yamaoki-lab/lyell/extension"
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
@@ -32,19 +33,26 @@ type Config struct {
 	BlobDir string
 	// Logger は, 後から調べられるよう重要なイベント (schema version を上げた, 内部エラー等) を出力する先. nil なら出力しない.
 	Logger *slog.Logger
+	// Extensions は, 起動時に登録する拡張機能. 名前は重複できない.
+	Extensions []extension.Registration
 }
 
 // Server は, 開いた DB と blob の保存先を持ち, API を提供する.
 type Server struct {
-	items *itemstore.Store
-	blobs *blobstore.Store
-	log   *slog.Logger
+	items      *itemstore.Store
+	extensions map[string]extension.Extension
+	blobs      *blobstore.Store
+	log        *slog.Logger
 }
 
 // Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp).
 func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.BlobDir == "" {
 		return nil, errors.New("blob の保存先 (BlobDir) が指定されていない")
+	}
+	extensions, err := registerExtensions(cfg.Extensions)
+	if err != nil {
+		return nil, err
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -60,16 +68,16 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{items: items, blobs: blobs, log: log}, nil
+	return &Server{items: items, blobs: blobs, log: log, extensions: extensions}, nil
 }
 
-// maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. 現在のメッセージは ID と SHA-256 のみで数百バイト程度なので, 十分な余裕がある. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
+// maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
 const maxMessageBytes = 1 << 20
 
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(&itemService{items: s.items, log: s.log}, connect.WithReadMaxBytes(maxMessageBytes)))
+	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(&itemService{items: s.items, log: s.log, extensions: s.extensions}, connect.WithReadMaxBytes(maxMessageBytes)))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.
 	mux.HandleFunc("GET "+blobPath, b.get)
