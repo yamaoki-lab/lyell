@@ -40,7 +40,13 @@ func startTestServer(t *testing.T) (*Server, *httptest.Server) {
 // startTestServerIn は, dir に DB (lyell.db) と blob の保存先を作成し, Register した mux で httptest のサーバを起動する.
 func startTestServerIn(t *testing.T, dir string) (*Server, *httptest.Server) {
 	t.Helper()
-	s, err := Open(context.Background(), Config{DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs")})
+	return startTestServerWithConfig(t, Config{DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs")})
+}
+
+// startTestServerWithConfig は, cfg を用いて Server を開き, それが登録された mux を持つ httptest サーバを起動する.
+func startTestServerWithConfig(t *testing.T, cfg Config) (*Server, *httptest.Server) {
+	t.Helper()
+	s, err := Open(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Open() error = %v, want nil", err)
 	}
