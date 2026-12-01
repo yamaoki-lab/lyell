@@ -18,7 +18,8 @@ const maxExtensionDataLen = 16 << 10
 // extensionNamePattern は, 拡張機能の名前の形式. Protobuf のパッケージ名に倣い, "." で区切った2つ以上の部分からなり, 各部分は英小文字で始まり英小文字, 数字, "_" だけを含む (lyell.collection 等). 名前が衝突しないよう, 最初の部分には所有者の名前を置く. バージョンは名前に含めず, 必要なら拡張機能が自身のデータに持つ.
 var extensionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
-func validateExtensionName(name string) error {
+// ValidateExtensionName は, 拡張機能名の長さと形式を検証する.
+func ValidateExtensionName(name string) error {
 	if len(name) > maxExtensionNameLen {
 		return fmt.Errorf("%w: 拡張機能の名前が %d バイトです (%d バイト以下である必要があります)", ErrInvalid, len(name), maxExtensionNameLen)
 	}
@@ -32,7 +33,7 @@ func validateExtensionName(name string) error {
 func validateItemExtension(kind Kind, extension string) error {
 	if kind == KindExtension {
 		// 空の名前も形式の検査で拒否される.
-		return validateExtensionName(extension)
+		return ValidateExtensionName(extension)
 	}
 	if extension != "" {
 		return fmt.Errorf("%w: %s の item は拡張機能の名前 (%q) を持てません", ErrInvalid, kind, extension)

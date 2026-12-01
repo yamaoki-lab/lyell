@@ -4,21 +4,25 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	storagev1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/storage/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 )
 
-// createExtensionItem は, API の CreateItem がまだ extension の item を拒否するので, itemstore を直接呼んで作成する.
+// createExtensionItem は, 拡張機能の登録なしで extension の item を作成する.
 func createExtensionItem(t *testing.T, s *Server, name string, data []byte) itemstore.Item {
 	t.Helper()
 	body, err := proto.Marshal(&storagev1alpha1.RevisionBody{ExtensionData: data})
@@ -72,12 +76,6 @@ func TestExtensionItem_ReturnedThroughAPI(t *testing.T) {
 	if e.HeadRevision.Content == nil || e.HeadRevision.Content.ExtensionData != nil {
 		t.Errorf("ListItems() content = %v, want content without extension_data", e.HeadRevision.Content)
 	}
-}
-
-func TestCreateItem_RejectsExtensionKind(t *testing.T) {
-	_, c := newTestServer(t)
-	_, err := c.CreateItem(context.Background(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: "lyell.clock", Content: &apiv1alpha1.RevisionContent{ExtensionData: []byte{1}}}))
-	wantViolation(t, "CreateItem(extension)", err, "kind", "KIND_UNSUPPORTED")
 }
 
 func TestCreateItem_RejectsExtensionFieldsForAsset(t *testing.T) {
@@ -134,8 +132,8 @@ func TestCommitRevision_RejectsExtensionDataForAsset(t *testing.T) {
 	wantViolation(t, "CommitRevision(blob を空に)", err, "content.blob_sha256", "BLOB_SHA256_REQUIRED")
 }
 
-// TestCommitRevision_RejectsNonAssetItem は, asset 以外の item へのコミットを拒否することを確かめる. collection の item は API から作れないので, itemstore を直接呼んで作る.
-func TestCommitRevision_RejectsNonAssetItem(t *testing.T) {
+// TestCommitRevision_RejectsCollection は, collection へのコミットを拒否することを確かめる. collection の item は API から作れないので, itemstore を直接呼んで作る.
+func TestCommitRevision_RejectsCollection(t *testing.T) {
 	s, c := newTestServer(t)
 	ctx := context.Background()
 	collection, err := s.items.CreateItem(ctx, itemstore.NewItem{
@@ -149,9 +147,9 @@ func TestCommitRevision_RejectsNonAssetItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("itemstore.CreateItem(collection) error = %v, want nil", err)
 	}
-	for _, item := range []itemstore.Item{createExtensionItem(t, s, "lyell.clock", []byte{1, 2, 3}), collection} {
+	for _, item := range []itemstore.Item{collection} {
 		t.Run(string(item.Kind), func(t *testing.T) {
-			// extension_data を変えずに名前だけを変更しても拒否する.
+			// 名前だけを変更する場合も拒否する.
 			for _, content := range []*apiv1alpha1.RevisionContent{{ExtensionData: []byte{9}}, {Name: "x"}} {
 				for _, validateOnly := range []bool{false, true} {
 					_, err := c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
@@ -168,5 +166,134 @@ func TestCommitRevision_RejectsNonAssetItem(t *testing.T) {
 				t.Errorf("拒否後の head = %s, want %s", got.Head, item.Head)
 			}
 		})
+	}
+}
+
+type testExtension func(context.Context, extension.ValidateRequest) error
+
+func (validate testExtension) Validate(ctx context.Context, req extension.ValidateRequest) error {
+	return validate(ctx, req)
+}
+
+func (testExtension) Open(context.Context, extension.OpenRequest) (extension.OpenResult, error) {
+	return extension.OpenResult{}, errors.New("未実装")
+}
+
+func TestOpen_ExtensionRegistration(t *testing.T) {
+	ext := testExtension(func(context.Context, extension.ValidateRequest) error { return nil })
+	for _, tt := range []struct {
+		name string
+		regs []extension.Registration
+	}{
+		{"名前の形式", []extension.Registration{{Name: "invalid", Extension: ext}}},
+		{"名前の長さ", []extension.Registration{{Name: "lyell." + strings.Repeat("a", 123), Extension: ext}}},
+		{"名前の重複", []extension.Registration{{Name: "lyell.test", Extension: ext}, {Name: "lyell.test", Extension: ext}}},
+		{"実装なし", []extension.Registration{{Name: "lyell.test"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s, err := Open(t.Context(), Config{DBPath: filepath.Join(dir, "test.db"), BlobDir: dir, Extensions: tt.regs})
+			if err == nil {
+				_ = s.Close()
+				t.Fatal("Open() は失敗する必要があります")
+			}
+		})
+	}
+}
+
+func TestExtensionItem_CreateAndCommit(t *testing.T) {
+	ctx := t.Context()
+	const name = "lyell.clock"
+	var validated []*apiv1alpha1.Revision
+	ext := testExtension(func(_ context.Context, req extension.ValidateRequest) error {
+		validated = append(validated, req.Revision)
+		if string(req.Revision.GetContent().GetExtensionData()) == "拒否" {
+			return errors.New("このデータは使えません")
+		}
+		return nil
+	})
+	dir := t.TempDir()
+	s, err := Open(ctx, Config{
+		DBPath: filepath.Join(dir, "test.db"), BlobDir: dir,
+		Extensions: []extension.Registration{{Name: name, Extension: ext}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	svc := &itemService{items: s.items, log: s.log, extensions: s.extensions}
+
+	create := func(extensionName, sha, data string, preview bool) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {
+		return svc.CreateItem(ctx, connect.NewRequest(&apiv1alpha1.CreateItemRequest{
+			Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: extensionName, ValidateOnly: preview,
+			Content: &apiv1alpha1.RevisionContent{BlobSha256: sha, ExtensionData: []byte(data)},
+		}))
+	}
+	_, err = create("", "", "初期値", false)
+	wantViolation(t, "作成: 拡張機能名なし", err, "extension", "EXTENSION_REQUIRED")
+	_, err = create(name, "blob", "初期値", false)
+	wantViolation(t, "作成: blob", err, "content.blob_sha256", "BLOB_FOR_EXTENSION")
+	_, err = create("lyell.missing", "", "初期値", false)
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeFailedPrecondition || len(ce.Details()) != 1 {
+		t.Fatalf("未登録: %v", err)
+	}
+	detail, err := ce.Details()[0].Value()
+	failure, ok := detail.(*errdetails.PreconditionFailure)
+	if err != nil || !ok || len(failure.Violations) != 1 || failure.Violations[0].Type != "EXTENSION_NOT_REGISTERED" {
+		t.Fatalf("未登録の詳細: %v, %v", detail, err)
+	}
+	_, err = create(name, "", "拒否", true)
+	wantViolation(t, "作成: 検査で拒否", err, "content.extension_data", "EXTENSION_DATA_REJECTED")
+	if err == nil || !strings.Contains(err.Error(), "このデータは使えません") {
+		t.Errorf("拡張機能のメッセージがありません: %v", err)
+	}
+	preview, err := create(name, "", "初期値", true)
+	if err != nil || preview.Msg.Item.Id != "" || preview.Msg.Item.Extension != name {
+		t.Fatalf("作成の検証: %v, %v", preview, err)
+	}
+	created, err := create(name, "", "初期値", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, head := created.Msg.Item.Id, created.Msg.Item.Head
+	commit := func(service *itemService, content *apiv1alpha1.RevisionContent, mask ...string) (*connect.Response[apiv1alpha1.CommitRevisionResponse], error) {
+		return service.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
+			ItemId: id, ExpectedHead: head, Content: content, UpdateMask: &fieldmaskpb.FieldMask{Paths: mask},
+		}))
+	}
+	withoutExtension := &itemService{items: s.items, log: s.log}
+	renamed, err := commit(withoutExtension, &apiv1alpha1.RevisionContent{Name: "new name"})
+	if err != nil || string(renamed.Msg.Revision.Content.ExtensionData) != "初期値" {
+		t.Fatalf("未登録のまま名前を変更: %v, %v", renamed, err)
+	}
+	head = renamed.Msg.Revision.Id
+	_, err = commit(svc, &apiv1alpha1.RevisionContent{ExtensionData: []byte("初期値")})
+	wantViolation(t, "コミット: 中身に変更なし", err, "content", "REVISION_UNCHANGED")
+	_, err = commit(svc, &apiv1alpha1.RevisionContent{BlobSha256: "blob"})
+	wantViolation(t, "コミット: blob", err, "content.blob_sha256", "BLOB_FOR_EXTENSION")
+	_, err = commit(withoutExtension, &apiv1alpha1.RevisionContent{ExtensionData: []byte("変更")})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("コミット: 未登録: %v", err)
+	}
+	_, err = svc.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
+		ItemId: id, ExpectedHead: head, ValidateOnly: true,
+		Content: &apiv1alpha1.RevisionContent{ExtensionData: []byte("拒否")},
+	}))
+	wantViolation(t, "コミット: 検査で拒否", err, "content.extension_data", "EXTENSION_DATA_REJECTED")
+	changed, err := commit(svc, &apiv1alpha1.RevisionContent{ExtensionData: []byte("変更")})
+	if err != nil || string(changed.Msg.Revision.Content.ExtensionData) != "変更" {
+		t.Fatalf("データの変更: %v, %v", changed, err)
+	}
+	if got := validated[len(validated)-1].Parents; len(got) != 1 || got[0] != head {
+		t.Errorf("検査に渡した親 = %v, want [%s]", got, head)
+	}
+	head = changed.Msg.Revision.Id
+	cleared, err := commit(svc, &apiv1alpha1.RevisionContent{}, "extension_data")
+	if err != nil || len(cleared.Msg.Revision.Content.ExtensionData) != 0 {
+		t.Fatalf("データの消去: %v, %v", cleared, err)
+	}
+	if len(validated) != 6 {
+		t.Errorf("検査回数 = %d, want 6", len(validated))
 	}
 }

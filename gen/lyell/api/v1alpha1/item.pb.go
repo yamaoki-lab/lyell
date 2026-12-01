@@ -33,7 +33,7 @@ const (
 	ItemKind_ITEM_KIND_ASSET ItemKind = 1
 	// ITEM_KIND_COLLECTION は, 中身が, 他の item への参照の一覧である item. 一覧の形式が決まるまでは作成できない.
 	ItemKind_ITEM_KIND_COLLECTION ItemKind = 2
-	// ITEM_KIND_EXTENSION は, 開かれた時に, extension で指定した拡張機能が中身を用意する item. blob を持たず, 拡張機能が読み取るデータを extension_data に持つ. 拡張機能を登録できるようになるまでは作成できない.
+	// ITEM_KIND_EXTENSION は, 開かれた時に, extension で指定した拡張機能が中身を用意する item. blob を持たず, 拡張機能が読み取るデータを extension_data に持つ.
 	ItemKind_ITEM_KIND_EXTENSION ItemKind = 3
 )
 

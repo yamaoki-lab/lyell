@@ -38,7 +38,7 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSPECIFIED FieldViolationReason = 3
 	// FIELD_VIOLATION_REASON_KIND_UNKNOWN は, item の種類が ItemKind に存在しない値であること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNKNOWN FieldViolationReason = 4
-	// FIELD_VIOLATION_REASON_KIND_UNSUPPORTED は, item の種類が ItemKind に存在するが, まだ作成できないこと (ITEM_KIND_COLLECTION, ITEM_KIND_EXTENSION). CommitRevision では, item_id の item が asset ではなく, まだ revision をコミットできないこと. field は item_id.
+	// FIELD_VIOLATION_REASON_KIND_UNSUPPORTED は, CreateItem では item の種類が ItemKind に存在するが, まだ作成できないこと (ITEM_KIND_COLLECTION). CommitRevision では, item_id の item が collection で, まだ revision をコミットできないこと. field は item_id.
 	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED FieldViolationReason = 5
 	// FIELD_VIOLATION_REASON_PARENTS_TOO_MANY は, parents の数が上限を超えていること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_TOO_MANY FieldViolationReason = 6
@@ -58,7 +58,7 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_UPDATE_MASK_WILDCARD FieldViolationReason = 13
 	// FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN は, update_mask のパスが content に存在しないフィールドを指していること. field は update_mask.paths[i].
 	FieldViolationReason_FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN FieldViolationReason = 14
-	// FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の content が, 出力専用のフィールドを除いて expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
+	// FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の引き継ぎ後の content が, 出力専用のフィールドを除いて expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
 	FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED FieldViolationReason = 15
 	// FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER は, 名前が Windows のファイル名に使えない文字 (< > : " / \ | ? *) を含むこと. field は content.name. 以下の NAME_ で始まる理由はどれも, 自動修正の後の名前に対するもの.
 	FieldViolationReason_FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER FieldViolationReason = 16
@@ -96,6 +96,12 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET FieldViolationReason = 32
 	// FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET は, asset の item の revision に extension_data を指定していること. update_mask で指定した場合も含む. field は content.extension_data.
 	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET FieldViolationReason = 33
+	// FIELD_VIOLATION_REASON_EXTENSION_REQUIRED は, 拡張機能の item の作成時に拡張機能名を指定していないこと. field は extension.
+	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_REQUIRED FieldViolationReason = 34
+	// FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION は, 拡張機能の revision に blob_sha256 を指定していること. field は content.blob_sha256.
+	FieldViolationReason_FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION FieldViolationReason = 35
+	// FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED は, 拡張機能が revision のデータを拒否したこと. field は content.extension_data.
+	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED FieldViolationReason = 36
 )
 
 // Enum value maps for FieldViolationReason.
@@ -135,6 +141,9 @@ var (
 		31: "FIELD_VIOLATION_REASON_ORDER_BY_TOO_MANY_FIELDS",
 		32: "FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET",
 		33: "FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET",
+		34: "FIELD_VIOLATION_REASON_EXTENSION_REQUIRED",
+		35: "FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION",
+		36: "FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED",
 	}
 	FieldViolationReason_value = map[string]int32{
 		"FIELD_VIOLATION_REASON_UNSPECIFIED":                   0,
@@ -171,6 +180,9 @@ var (
 		"FIELD_VIOLATION_REASON_ORDER_BY_TOO_MANY_FIELDS":      31,
 		"FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET":           32,
 		"FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET":      33,
+		"FIELD_VIOLATION_REASON_EXTENSION_REQUIRED":            34,
+		"FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION":            35,
+		"FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED":       36,
 	}
 )
 
@@ -204,13 +216,13 @@ func (FieldViolationReason) EnumDescriptor() ([]byte, []int) {
 // CreateItemRequest は, CreateItem のリクエスト.
 type CreateItemRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// kind は item の種類. 現在は ITEM_KIND_ASSET のみを受け付ける.
+	// kind は item の種類. ITEM_KIND_ASSET と ITEM_KIND_EXTENSION を受け付ける.
 	Kind ItemKind `protobuf:"varint,1,opt,name=kind,proto3,enum=lyell.api.v1alpha1.ItemKind" json:"kind,omitempty"`
-	// content は, 最初の revision の中身. blob_sha256 は validate_only が true の場合に限り省略できる. 指定する場合は, blob を事前に保存しておく必要がある. name は省略でき, 省略すると名前のない revision になる. 出力専用のフィールドは, 設定しても無視する.
+	// content は, 最初の revision の中身. asset の blob_sha256 は validate_only が true の場合に限り省略できる. 指定する場合は, blob を事前に保存しておく必要がある. name は省略でき, 省略すると名前のない revision になる. 出力専用のフィールドは, 設定しても無視する.
 	Content *RevisionContent `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
 	// validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. blob_sha256 を省略した場合は blob の検証を省略する. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
 	ValidateOnly bool `protobuf:"varint,4,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
-	// extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item でのみ指定できる. asset に指定すると INVALID_ARGUMENT を返す.
+	// extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item でのみ指定でき, その場合は必須. asset に指定すると INVALID_ARGUMENT を返す.
 	Extension     string `protobuf:"bytes,5,opt,name=extension,proto3" json:"extension,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -985,7 +997,7 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\tHeadMoved\x12!\n" +
 	"\fcurrent_head\x18\x01 \x01(\tR\vcurrentHead\"$\n" +
 	"\x0eNameSuggestion\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xf2\f\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\x84\x0e\n" +
 	"\x14FieldViolationReason\x12&\n" +
 	"\"FIELD_VIOLATION_REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#FIELD_VIOLATION_REASON_ID_MALFORMED\x10\x01\x120\n" +
@@ -1021,7 +1033,10 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"1FIELD_VIOLATION_REASON_ORDER_BY_FIELD_UNSUPPORTED\x10\x1e\x123\n" +
 	"/FIELD_VIOLATION_REASON_ORDER_BY_TOO_MANY_FIELDS\x10\x1f\x12.\n" +
 	"*FIELD_VIOLATION_REASON_EXTENSION_FOR_ASSET\x10 \x123\n" +
-	"/FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET\x10!2\xf0\x03\n" +
+	"/FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET\x10!\x12-\n" +
+	")FIELD_VIOLATION_REASON_EXTENSION_REQUIRED\x10\"\x12-\n" +
+	")FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION\x10#\x122\n" +
+	".FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED\x10$2\xf0\x03\n" +
 	"\vItemService\x12[\n" +
 	"\n" +
 	"CreateItem\x12%.lyell.api.v1alpha1.CreateItemRequest\x1a&.lyell.api.v1alpha1.CreateItemResponse\x12W\n" +
