@@ -18,11 +18,11 @@ const staleTempAge = 24 * time.Hour
 //
 // POSIX では, 置いた後に名前を消す前に落ちた一時ファイルは, 置いた blob とハードリンクで同じファイルになっているが, 消すのは名前だけなので blob は残る.
 func (s *LocalStore) RemoveStaleTemp() error {
-	return removeStaleTemp(filepath.Join(s.root, ".tmp"), time.Now().Add(-staleTempAge))
+	return removeStaleTemp(filepath.Join(s.root, ".tmp"), time.Now().Add(-staleTempAge), removeTemp)
 }
 
 // removeStaleTemp は, dir の下の put-* のうち, 更新時刻が before より前のものを消す.
-func removeStaleTemp(dir string, before time.Time) error {
+func removeStaleTemp(dir string, before time.Time, remove func(string) error) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -40,7 +40,7 @@ func removeStaleTemp(dir string, before time.Time) error {
 			if !info.ModTime().Before(before) {
 				continue
 			}
-			err = removeTemp(filepath.Join(dir, e.Name()))
+			err = remove(filepath.Join(dir, e.Name()))
 		}
 		// 読む間に別のプロセスが置き終えて消したものは, 消せなくてよい.
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {

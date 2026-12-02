@@ -25,7 +25,7 @@ func NewLocalStore(root string) *LocalStore {
 //
 // 置く操作は, 最終的なパスが既にあれば失敗する操作 (POSIX ではハードリンクの作成, Windows では置き換えを許さない MoveFile) を使う. 既にあれば置き換えずに false を返す. 存在の確認と配置が1つの操作なので, 保存先を共有する別の LocalStore や別のプロセスとの間でも, 同じ sum に true を返すのは1つだけになる. 転送の間はロックを持たないので, 止まった Put が同じ sum への他の Put を待たせることは無い. ハードリンクを使えないファイルシステムでの扱いは placeTemp に書いた.
 //
-// Put がエラーなしで返った時点で, データの内容とパスはディスクに永続化されている. 呼び出し側は, その後に DB へ記録してよい. そのために, 置く前にファイルを fsync し, 置いた後に配置先のディレクトリを fsync する. 新しく作成したディレクトリも, その親ディレクトリを fsync する. false を返す時は, 既にある blob を置いた Put が永続化を済ませている (別のプロセスが置いた blob で, その Put がまだ fsync を終えていない場合は除く).
+// blob を置く前にファイルを fsync し, 成功を返す前に配置先のディレクトリを fsync する. 既に blob があり false を返す場合も, 先に blob を置いた Put がまだディレクトリを fsync していない可能性があるため, 自分で fsync する. ディレクトリを作成する時は, その親ディレクトリも fsync する. Windows でのディレクトリ同期の扱いは syncDir に書いた.
 //
 // blob は読み取り専用 (0444) で作成する. 名前は中身の SHA-256 なので, 作成後に中身が書き換えられると, 名前との不一致を検知できなくなる. 書き込みを終えたら fsync の前に, 一時ファイルの段階でパーミッションを 0444 に変更するので, 書き込み可能な blob が最終的なパスに存在することは無い. Windows では読み取り専用の属性が付く.
 //
@@ -66,13 +66,13 @@ func (s *LocalStore) Put(ctx context.Context, sum Sum, data io.Reader, _ ...PutO
 	}
 
 	created, err = s.placeTemp(ctx, sum, tmpPath, finalPath)
-	if err != nil || !created {
+	if err != nil {
 		return false, err
 	}
-	if err := syncDir(filepath.Dir(finalPath)); err != nil {
+	if err := s.Sync(ctx, sum); err != nil {
 		return false, err
 	}
-	return true, nil
+	return created, nil
 }
 
 // CheckPutOptions は, 必須のオプションがあれば拒否し, 任意のオプションは無視する. LocalStore は書き込みのオプションを一切サポートしないため.
@@ -97,6 +97,14 @@ func (s *LocalStore) Size(_ context.Context, sum Sum) (int64, error) {
 		return 0, err
 	}
 	return fi.Size(), nil
+}
+
+// syncBlobDir は syncDir. テストで, 配置先の同期に失敗する場合を再現するために差し替える.
+var syncBlobDir = syncDir
+
+// Sync は, blob の配置先のディレクトリを fsync する. Windows では何もしない.
+func (s *LocalStore) Sync(_ context.Context, sum Sum) error {
+	return syncBlobDir(filepath.Dir(s.path(sum)))
 }
 
 // path は, sum の blob のパスを root/sha256/<1〜2文字目>/<3〜4文字目>/<64文字全体> にする (Git LFS と同じ構成). 2文字ずつ2階層に分けるので, blob が約6700万件になるまで, 1つのディレクトリのエントリは1024件以下に収まる. ファイラやターミナルでの閲覧時に, 1つのディレクトリ内の表示件数が過大になるのを防ぐため. ファイル名をハッシュ全体とすることで, 表示されたファイル名をそのまま blob 名として利用可能にしている. "sha256" の階層は, 将来ハッシュアルゴリズムを変更した時に共存させられるようにするため.

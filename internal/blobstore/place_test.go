@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -92,5 +93,54 @@ func TestSumLocks_WaitingCanBeCanceled(t *testing.T) {
 	unlock()
 	if n := len(locks.entries); n != 0 {
 		t.Errorf("終了後のロックの待機数 = %d, want 0", n)
+	}
+}
+
+func TestLocalStore_PlaceTempPropagatesLstatError(t *testing.T) {
+	withLinkFile(t, func(_, _ string) error { return syscall.EPERM })
+	root := t.TempDir()
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	final := filepath.Join(loop, "blob")
+
+	created, err := NewLocalStore(root).placeTemp(context.Background(), sumOf("hello"), filepath.Join(root, "temp"), final)
+	var pathErr *os.PathError
+	if created || !errors.As(err, &pathErr) || pathErr.Op != "lstat" || pathErr.Path != final || !errors.Is(pathErr, syscall.ELOOP) {
+		t.Errorf("placeTemp() = %v, %v, want false, lstat %s: ELOOP", created, err, final)
+	}
+}
+
+func TestLocalStore_PutSyncsExistingBlob(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link func(oldname, newname string) error
+	}{
+		{"hard link", os.Link},
+		{"rename", func(_, _ string) error { return syscall.EPERM }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withLinkFile(t, tc.link)
+			store := NewLocalStore(t.TempDir())
+			ctx := context.Background()
+			sum := sumOf("hello")
+			if created, err := store.Put(ctx, sum, strings.NewReader("hello")); !created || err != nil {
+				t.Fatalf("Put() = %v, %v, want true, nil", created, err)
+			}
+			syncErr := errors.New("fsync failed")
+			original := syncBlobDir
+			t.Cleanup(func() { syncBlobDir = original })
+			syncBlobDir = func(dir string) error {
+				if want := filepath.Dir(store.path(sum)); dir != want {
+					t.Errorf("同期先 = %q, want %q", dir, want)
+				}
+				return syncErr
+			}
+
+			if created, err := store.Put(ctx, sum, strings.NewReader("hello")); created || !errors.Is(err, syncErr) {
+				t.Errorf("2回目の Put() = %v, %v, want false, %v", created, err, syncErr)
+			}
+		})
 	}
 }

@@ -1,8 +1,11 @@
 package blobstore
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -55,5 +58,40 @@ func TestLocalStore_RemoveStaleTempRemovesOnlyOldPutFiles(t *testing.T) {
 func TestLocalStore_RemoveStaleTempWithoutTempDirSucceeds(t *testing.T) {
 	if err := NewLocalStore(t.TempDir()).RemoveStaleTemp(); err != nil {
 		t.Errorf("RemoveStaleTemp() error = %v, want nil", err)
+	}
+}
+
+func TestRemoveStaleTempIgnoresVanishedFilesAndContinuesAfterErrors(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"put-1-gone", "put-2-denied", "put-3-error", "put-4-removed"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstErr := errors.New("first removal error")
+	var attempted []string
+	err := removeStaleTemp(dir, time.Now().Add(time.Hour), func(path string) error {
+		name := filepath.Base(path)
+		attempted = append(attempted, name)
+		switch name {
+		case names[0]:
+			return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrNotExist}
+		case names[1]:
+			return firstErr
+		case names[2]:
+			return fs.ErrPermission
+		default:
+			return os.Remove(path)
+		}
+	})
+	if !errors.Is(err, firstErr) {
+		t.Errorf("removeStaleTemp() error = %v, want %v", err, firstErr)
+	}
+	if !slices.Equal(attempted, names) {
+		t.Errorf("削除を試みたファイル = %v, want %v", attempted, names)
+	}
+	if _, err := os.Stat(filepath.Join(dir, names[3])); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("最後のファイルの Stat() error = %v, want ErrNotExist", err)
 	}
 }
