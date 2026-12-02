@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,7 +21,7 @@ const (
 
 // ListOptions は, ListItems の検索条件. 条件を追加した際に呼び出し側のコード変更を不要にするため, 引数を並べずに構造体で受け取る. ゼロ値のフィールドは検索条件に含めない.
 type ListOptions struct {
-	// Kind は, 返す item の種類. 空なら全ての種類を返す.
+	// Kind は, 返す item の種類. 空ならすべての種類を返す.
 	Kind Kind
 	// UpdatedSince と UpdatedBefore は, head の revision の記録時刻 (最後に head を進めた時刻) の範囲. UpdatedSince は境界値を含み, UpdatedBefore は含まない. DB はミリ秒単位で保存するので, ミリ秒より細かい部分は切り上げて比較する.
 	UpdatedSince, UpdatedBefore time.Time
@@ -31,7 +32,7 @@ type ListOptions struct {
 	Limit int
 }
 
-// ItemEntry は, ListItems が返す1件. item と, その head の revision (親の一覧を含む).
+// ItemEntry は, ListItems が返す1件の要素. item と, その head の revision (親とリンクの一覧を含む).
 type ItemEntry struct {
 	Item Item
 	Head Revision
@@ -48,7 +49,7 @@ type ItemList struct {
 
 // ListItems は, 条件に合う item を, head の revision と一緒に Order の順で返す. 条件が不正なら ErrInvalid を返す.
 //
-// 1ページ分の行, 全体の件数, 親の一覧は, 同じ時点のスナップショットから取得するため, 1つの読み取り専用のトランザクションで読み取る. ページ間では異なるスナップショットになる.
+// 1ページ分の行, 全体の件数, 親とリンクの一覧は, 同じ時点のスナップショットから取得するため, 1つの読み取り専用トランザクションで読み取る. ページ間では異なるスナップショットになる.
 func (s *Store) ListItems(ctx context.Context, o ListOptions) (ItemList, error) {
 	if err := o.validate(); err != nil {
 		return ItemList{}, err
@@ -80,11 +81,11 @@ func (s *Store) ListItems(ctx context.Context, o ListOptions) (ItemList, error) 
 		where = append(where, "items.id "+cmp+" ?")
 		args = append(args, o.StartAfter[:])
 	}
+	page := " FROM items JOIN revisions ON revisions.id = items.head" + whereClause(where) +
+		" ORDER BY items.id " + order + " LIMIT ?"
 	// 1件多く読み, 続きがあるかを判定する.
 	args = append(args, o.Limit+1)
-	list.Entries, err = scanEntries(ctx, tx, "SELECT items.id, items.kind, items.extension, items.head, "+contentColumnList+
-		" FROM items JOIN revisions ON revisions.id = items.head"+whereClause(where)+
-		" ORDER BY items.id "+order+" LIMIT ?", args)
+	list.Entries, err = scanEntries(ctx, tx, "SELECT items.id, items.kind, items.extension, items.head, "+contentColumnList+page, args)
 	if err != nil {
 		return ItemList{}, err
 	}
@@ -92,17 +93,76 @@ func (s *Store) ListItems(ctx context.Context, o ListOptions) (ItemList, error) 
 		list.Entries, list.More = list.Entries[:o.Limit], true
 	}
 
-	// 行を全て読み終えてから親とリンクを読む. 同じトランザクションで, 結果を読み終えていないクエリと並行して別のクエリを実行しないため.
-	for i := range list.Entries {
-		head := &list.Entries[i].Head
-		if head.Parents, err = readParents(ctx, tx, head.ID); err != nil {
-			return ItemList{}, err
-		}
-		if head.Links, err = readLinks(ctx, tx, head.ID); err != nil {
+	if len(list.Entries) != 0 {
+		// 行をすべて読み終えてから, 同じトランザクションで親とリンクを読み取る. 続きの判定用に読んだ行は含めない.
+		args[len(args)-1] = o.Limit
+		if err := readPageLinks(ctx, tx, page, args, list.Entries); err != nil {
 			return ItemList{}, err
 		}
 	}
 	return list, nil
+}
+
+func readPageLinks(ctx context.Context, tx *sql.Tx, page string, args []any, entries []ItemEntry) error {
+	// 同じページ条件で head を選ぶことで, ページの件数にかかわらずプレースホルダの数を一定にする.
+	// 親は readParents と同様に, 同じ item, 別の item, マシンにない revision の順にし, その中では ID 順にする.
+	rows, err := tx.QueryContext(ctx, `WITH page AS (SELECT items.head, items.id AS item_id`+page+`)
+		SELECT l.source_revision, l.type_name, l.type_major, l.target_revision, l.target_item
+		FROM page JOIN revision_links l ON l.source_revision = page.head
+		LEFT JOIN revisions t ON t.id = l.target_revision AND l.type_name = ? AND l.type_major = ?
+		ORDER BY t.item_id IS NOT page.item_id, t.item_id IS NULL, l.target_revision`,
+		append(args, LinkParent.Name, LinkParent.Major)...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	heads := make(map[ID]*Revision, len(entries))
+	for i := range entries {
+		head := &entries[i].Head
+		heads[head.ID] = head
+	}
+	for rows.Next() {
+		var link Link
+		var source, rev, item []byte
+		if err := rows.Scan(&source, &link.Type.Name, &link.Type.Major, &rev, &item); err != nil {
+			return err
+		}
+		var id ID
+		if err := scanID(source, &id); err != nil {
+			return err
+		}
+		head, ok := heads[id]
+		if !ok {
+			return fmt.Errorf("リンク元の revision %s がページの head にありません", id)
+		}
+		if link.Type == LinkParent {
+			var parent ID
+			if err := scanID(rev, &parent); err != nil {
+				return err
+			}
+			head.Parents = append(head.Parents, parent)
+			continue
+		}
+		if rev != nil {
+			if err := scanID(rev, &link.Target.Revision); err != nil {
+				return err
+			}
+		}
+		if item != nil {
+			if err := scanID(item, &link.Target.Item); err != nil {
+				return err
+			}
+		}
+		head.Links = append(head.Links, link)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range entries {
+		slices.SortFunc(entries[i].Head.Links, compareLinks)
+	}
+	return nil
 }
 
 func (o ListOptions) validate() error {
