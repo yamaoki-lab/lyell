@@ -71,6 +71,24 @@ func TestCreateItem_WritesBlobThenRecords(t *testing.T) {
 	assertNoDanglingBlobs(t, s)
 }
 
+func TestCreateItem_RejectsInvalidLinksBeforeWritingBlob(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	item := newTestItem("invalid link")
+	item.Links = []Link{{Type: LinkRequired}} // リンク先が無い.
+	if _, err := s.CreateItem(ctx, item); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("CreateItem() error = %v, want ErrInvalid", err)
+	}
+
+	exists, err := s.blobs.Exists(ctx, item.Content.Blob)
+	if err != nil {
+		t.Fatalf("Exists() error = %v, want nil", err)
+	}
+	if exists {
+		t.Error("リンクが不正なのに blob が保存されました")
+	}
+}
+
 func TestCreateItem_BlobFailureRecordsNothing(t *testing.T) {
 	s, _ := openTestStore(t)
 	ctx := context.Background()
