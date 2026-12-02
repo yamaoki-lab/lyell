@@ -102,6 +102,8 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION FieldViolationReason = 35
 	// FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED は, 拡張機能が revision のデータを拒否したこと. field は content.extension_data.
 	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED FieldViolationReason = 36
+	// FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM は, expected_head 以外の親が同じ item の revision であること. field はその親を指す.
+	FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM FieldViolationReason = 37
 )
 
 // Enum value maps for FieldViolationReason.
@@ -144,6 +146,7 @@ var (
 		34: "FIELD_VIOLATION_REASON_EXTENSION_REQUIRED",
 		35: "FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION",
 		36: "FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED",
+		37: "FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM",
 	}
 	FieldViolationReason_value = map[string]int32{
 		"FIELD_VIOLATION_REASON_UNSPECIFIED":                   0,
@@ -183,6 +186,7 @@ var (
 		"FIELD_VIOLATION_REASON_EXTENSION_REQUIRED":            34,
 		"FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION":            35,
 		"FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED":       36,
+		"FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM":             37,
 	}
 )
 
@@ -726,7 +730,7 @@ type CommitRevisionRequest struct {
 	ItemId string `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
 	// expected_head は, 呼び出し元が想定している現在の head. 現在の head と異なれば ABORTED を返す.
 	ExpectedHead string `protobuf:"bytes,2,opt,name=expected_head,json=expectedHead,proto3" json:"expected_head,omitempty"`
-	// parents は, 新しい revision の親となる revision の ID. 空なら expected_head のみを親にする (最も一般的な fast-forward). 指定する場合は expected_head を必ず含める. 現在の上限は2つで, 超えると INVALID_ARGUMENT を返す. 上限は今後引き上げる可能性がある.
+	// parents は, 新しい revision の親となる revision の ID. 空なら expected_head のみを親にする (最も一般的な fast-forward). 指定する場合は expected_head を必ず含める. もう 1 つの親は別の item の revision でなければならない. 現在の上限は 2 つで, 超えると INVALID_ARGUMENT を返す. 上限は今後引き上げる可能性がある.
 	Parents []string `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
 	// content は, 新しい revision の中身. update_mask で変更の対象にしなかったフィールドは, expected_head の revision から引き継ぐ. blob_sha256 を変更する場合は, blob を事前に保存しておく必要がある. 出力専用のフィールドは, 設定しても無視する.
 	Content *RevisionContent `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
@@ -997,7 +1001,7 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\tHeadMoved\x12!\n" +
 	"\fcurrent_head\x18\x01 \x01(\tR\vcurrentHead\"$\n" +
 	"\x0eNameSuggestion\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\x84\x0e\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\xb2\x0e\n" +
 	"\x14FieldViolationReason\x12&\n" +
 	"\"FIELD_VIOLATION_REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#FIELD_VIOLATION_REASON_ID_MALFORMED\x10\x01\x120\n" +
@@ -1036,7 +1040,8 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"/FIELD_VIOLATION_REASON_EXTENSION_DATA_FOR_ASSET\x10!\x12-\n" +
 	")FIELD_VIOLATION_REASON_EXTENSION_REQUIRED\x10\"\x12-\n" +
 	")FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION\x10#\x122\n" +
-	".FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED\x10$2\xf0\x03\n" +
+	".FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED\x10$\x12,\n" +
+	"(FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM\x10%2\xf0\x03\n" +
 	"\vItemService\x12[\n" +
 	"\n" +
 	"CreateItem\x12%.lyell.api.v1alpha1.CreateItemRequest\x1a&.lyell.api.v1alpha1.CreateItemResponse\x12W\n" +

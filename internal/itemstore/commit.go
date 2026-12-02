@@ -187,7 +187,7 @@ SELECT EXISTS (SELECT 1 FROM revisions WHERE id = ? AND item_id = ? AND blob_sha
 	return r, nil
 }
 
-// validateRevisionTarget は, 同じスナップショットで親の存在と現在の head を検証する. 親ごとに, その revision が属する item を返す (ValidateCommitRevision で親を並べるため).
+// validateRevisionTarget は, 同じスナップショットで親の存在と現在の head を検証し, From 以外の同じ item の親を拒否する. 親ごとに, その revision が属する item を返す (ValidateCommitRevision で親を並べるため).
 func validateRevisionTarget(ctx context.Context, tx *sql.Tx, r NewRevision) (map[ID]ID, error) {
 	parentItems := make(map[ID]ID, len(r.Parents))
 	for _, p := range r.Parents {
@@ -220,6 +220,11 @@ func validateRevisionTarget(ctx context.Context, tx *sql.Tx, r NewRevision) (map
 	if head != r.From {
 		return nil, &NotFastForwardError{ItemID: r.ItemID, From: r.From, Head: head}
 	}
+	for i, p := range r.Parents {
+		if p != r.From && parentItems[p] == r.ItemID {
+			return nil, &ParentsError{Problem: ParentsSameItem, Index: i, detail: fmt.Sprintf("親 %s は前提の head と同じ item の revision です", p)}
+		}
+	}
 	return parentItems, nil
 }
 
@@ -236,12 +241,14 @@ const (
 	ParentsDuplicate
 	// ParentsMissingFrom は, 親に前提の head (From) が含まれていないこと.
 	ParentsMissingFrom
+	// ParentsSameItem は, From 以外の親が同じ item に属すること.
+	ParentsSameItem
 )
 
 // ParentsError は, CommitRevision で親の指定が不正だった時のエラー. errors.Is(err, ErrInvalid) は true になる. API で, どの親がどの決まりに反したかを呼び出し側に返すために使う.
 type ParentsError struct {
 	Problem ParentsProblem
-	// Index は, Problem が ParentsDuplicate の時, 重複した親のうち2つ目の位置 (NewRevision.Parents の添字). それ以外は -1.
+	// Index は, 不正な親の位置 (NewRevision.Parents の添字). ParentsDuplicate の時は重複した親のうち 2 つ目. 特定の親を指さない時は -1.
 	Index  int
 	detail string
 }
