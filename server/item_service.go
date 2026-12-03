@@ -351,6 +351,8 @@ func parentsError(pe *itemstore.ParentsError) error {
 		return invalidArgument(fmt.Sprintf("parents[%d]", pe.Index), reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_DUPLICATE, pe))
 	case itemstore.ParentsMissingFrom:
 		return invalidArgument("parents", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_MISSING_EXPECTED_HEAD, pe))
+	case itemstore.ParentsSameItem:
+		return invalidArgument(fmt.Sprintf("parents[%d]", pe.Index), reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM, pe))
 	}
 	return invalidArgument("parents", pe)
 }

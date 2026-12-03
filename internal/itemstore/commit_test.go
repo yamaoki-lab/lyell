@@ -356,3 +356,40 @@ func TestCommitRevision_WithoutDataUsesPlacedBlob(t *testing.T) {
 		t.Errorf("記録した blob のサイズ = %d, want %d", rev.Content.BlobSize, len("r2"))
 	}
 }
+
+func TestCommitRevision_RejectsAdditionalParentFromSameItem(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	item, err := s.CreateItem(ctx, newTestItem("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := s.CommitRevision(ctx, NewRevision{ItemID: item.ID, From: item.Head, Content: testContent("head"), Data: strings.NewReader("head")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	input := NewRevision{ItemID: item.ID, From: head, Parents: []ID{item.Head, head}, Content: testContent("head")}
+	check := func(name string, err error) {
+		t.Helper()
+		var pe *ParentsError
+		if !errors.Is(err, ErrInvalid) || !errors.As(err, &pe) || pe.Problem != ParentsSameItem || pe.Index != 0 {
+			t.Errorf("%s error = %v, want ParentsSameItem at parents[0]", name, err)
+		}
+	}
+	_, err = s.ValidateCommitRevision(ctx, input)
+	check("ValidateCommitRevision()", err)
+	_, err = s.CommitRevision(ctx, input)
+	check("CommitRevision()", err)
+
+	got, err := s.Item(ctx, item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Head != head {
+		t.Errorf("拒否後の head = %s, want %s", got.Head, head)
+	}
+	if count := countRevisions(t, s); count != 2 {
+		t.Errorf("拒否後の revision の数 = %d, want 2", count)
+	}
+}

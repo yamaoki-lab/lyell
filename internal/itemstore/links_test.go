@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,22 @@ func TestSchema_LinkTypeNameAndVersion(t *testing.T) {
 	}
 }
 
+func TestSchema_LinkTypeRejectsNull(t *testing.T) {
+	s, _ := openTestStore(t)
+	// name と major は WITHOUT ROWID テーブルの主キーなので, SQLite が NULL を許さない.
+	values := []any{0, 0, 0, 0}
+	for i, column := range []string{"minor", "patch", "keeps_target", "copyable"} {
+		t.Run(column, func(t *testing.T) {
+			args := slices.Clone(values)
+			args[i] = nil
+			_, err := s.write.Exec("INSERT INTO link_types (name, major, minor, patch, keeps_target, copyable) VALUES ('test', 1, ?, ?, ?, ?)", args...)
+			if err == nil || !strings.Contains(err.Error(), "NOT NULL constraint failed: link_types."+column) {
+				t.Errorf("%s = NULL の error = %v, want NOT NULL", column, err)
+			}
+		})
+	}
+}
+
 func TestSchema_RevisionLinkConstraints(t *testing.T) {
 	s, _ := openTestStore(t)
 	item, r1, r2 := testID(1), testID(2), testID(3)
@@ -103,7 +120,8 @@ func TestSchema_RevisionLinkConstraints(t *testing.T) {
 		{"parent が item を指す", nil, item, "parent", 1, "CHECK"},
 		{"定義の無い型", r1, nil, "unknown", 1, "FOREIGN KEY"},
 		{"定義の無い major", r1, nil, "parent", 2, "FOREIGN KEY"},
-		{"リンク先の ID の長さ", make([]byte, 17), nil, "required", 1, "CHECK"},
+		{"リンク先の revision ID の長さ", make([]byte, 17), nil, "required", 1, "CHECK"},
+		{"リンク先の item ID の長さ", nil, make([]byte, 17), "required", 1, "CHECK"},
 	} {
 		if err := link(tt.target, tt.targetItem, tt.typ, tt.major); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %s", tt.name, err, tt.want)
@@ -238,4 +256,49 @@ func sortedIDs(ids ...ID) []ID {
 		ids[0], ids[1] = ids[1], ids[0]
 	}
 	return ids
+}
+
+func TestParentOrder(t *testing.T) {
+	item, other := ID(testID(10)), ID(testID(11))
+	missing, foreign := ID(testID(1)), ID(testID(2))
+	older, newer := ID(testID(3)), ID(testID(4))
+	items := map[ID]ID{foreign: other, older: item, newer: item}
+	got := parentOrder(item, []ID{newer, missing, older, foreign}, func(id ID) (ID, bool) {
+		item, ok := items[id]
+		return item, ok
+	})
+	if want := []ID{older, newer, foreign, missing}; !slices.Equal(got, want) {
+		t.Errorf("parentOrder() = %v, want %v", got, want)
+	}
+}
+
+// 過去に記録した同じ item の親が 2 つある revision も, 読む時には ID 順に返す.
+func TestReadParents_OrdersRecordedSameItemParentsByID(t *testing.T) {
+	s, _ := openTestStore(t)
+	item, older, newer, child := testID(1), testID(2), testID(3), testID(4)
+	if err := inTx(t, s, func(tx *sql.Tx) error {
+		if err := insertTestItem(tx, item, older); err != nil {
+			return err
+		}
+		for _, id := range [][]byte{newer, child} {
+			if err := insertTestRevision(tx, id, item); err != nil {
+				return err
+			}
+		}
+		for _, id := range [][]byte{newer, older} {
+			if err := insertTestLink(tx, child, id, nil, "parent"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := s.Revision(context.Background(), ID(child))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []ID{ID(older), ID(newer)}; !slices.Equal(rev.Parents, want) {
+		t.Errorf("Revision().Parents = %v, want %v", rev.Parents, want)
+	}
 }
