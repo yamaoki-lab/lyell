@@ -10,7 +10,7 @@ import (
 // ErrLinksUnavailable は, 間引かれた revision から親以外のリンクを引き継げない時のエラー.
 var ErrLinksUnavailable = errors.New("expected_head が間引かれているためリンクを引き継げません")
 
-// resolveRevisionLinks は, head を確認したトランザクション内で From のリンクを引き継ぐ.
+// resolveRevisionLinks は, head を確認したトランザクション内で From の copyable なリンクを引き継ぐ.
 func resolveRevisionLinks(ctx context.Context, tx *sql.Tx, r NewRevision) ([]Link, error) {
 	if r.InheritLinks {
 		var thinned bool
@@ -20,12 +20,12 @@ func resolveRevisionLinks(ctx context.Context, tx *sql.Tx, r NewRevision) ([]Lin
 		if thinned {
 			return nil, ErrLinksUnavailable
 		}
-		return readLinks(ctx, tx, r.From)
+		return readRevisionLinks(ctx, tx, r.From, true)
 	}
 	if !r.PreserveUnknownLinks {
 		return r.Links, nil
 	}
-	previous, err := readLinks(ctx, tx, r.From)
+	previous, err := readRevisionLinks(ctx, tx, r.From, true)
 	if err != nil {
 		return nil, err
 	}

@@ -216,10 +216,6 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 		ItemID: itemID, From: from, Parents: parents, Content: newContent(ctx, sum, body),
 		Links: links, InheritLinks: inheritLinks, PreserveUnknownLinks: true,
 	}
-	// 明示的な置き換えが無ければリンクは変わらない. 間引きは上で確認済み.
-	if inheritLinks && len(parents) <= 1 && head != nil && sameInput(contentToProto(head), contentToProto(&input.Content)) {
-		return nil, invalidArgument("content", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED, itemstore.ErrUnchanged))
-	}
 	checkExtension := isExtension && (head == nil || !bytes.Equal(previousData, data))
 	var checked itemstore.Revision
 	if req.Msg.GetValidateOnly() || checkExtension {

@@ -194,8 +194,19 @@ func idColumn(id ID) any {
 
 // readLinks は, revision id からの親以外のリンクを, 型とリンク先の順に返す.
 func readLinks(ctx context.Context, tx *sql.Tx, id ID) ([]Link, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT type_name, type_major, target_revision, target_item FROM revision_links
-		WHERE source_revision = ? AND NOT (type_name = ? AND type_major = ?)`, id[:], LinkParent.Name, LinkParent.Major)
+	return readRevisionLinks(ctx, tx, id, false)
+}
+
+func readRevisionLinks(ctx context.Context, tx *sql.Tx, id ID, copyableOnly bool) ([]Link, error) {
+	query := `SELECT type_name, type_major, target_revision, target_item FROM revision_links
+		WHERE source_revision = ? AND NOT (type_name = ? AND type_major = ?)`
+	if copyableOnly {
+		query += ` AND EXISTS (
+			SELECT 1 FROM link_types
+			WHERE name = revision_links.type_name AND major = revision_links.type_major AND copyable = 1
+		)`
+	}
+	rows, err := tx.QueryContext(ctx, query, id[:], LinkParent.Name, LinkParent.Major)
 	if err != nil {
 		return nil, err
 	}

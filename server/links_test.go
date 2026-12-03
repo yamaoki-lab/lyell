@@ -139,7 +139,7 @@ func TestRevisionLinks_Unknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Exec("INSERT INTO link_types (name, major, minor, patch, keeps_target, copyable) VALUES ('future', 2, 0, 0, 0, 0)"); err != nil {
+	if _, err := db.Exec("INSERT INTO link_types (name, major, minor, patch, keeps_target, copyable) VALUES ('future', 2, 0, 0, 0, 1)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, typ := range []struct {
@@ -151,27 +151,74 @@ func TestRevisionLinks_Unknown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := db.Exec("INSERT INTO revision_links (source_revision, target_revision, type_name, type_major, unknown_fields) VALUES (?, ?, 'required', 1, x'A00602')",
+		src[:], remote[:]); err != nil {
+		t.Fatal(err)
+	}
+	typ := apiv1alpha1.LinkType_LINK_TYPE_REQUIRED
 	req := &apiv1alpha1.CommitRevisionRequest{
 		ItemId: r1.GetItemId(), ExpectedHead: r1.GetId(), Content: &apiv1alpha1.RevisionContent{Name: "replace"},
-		Links: &apiv1alpha1.LinkList{Links: []*apiv1alpha1.Link{itemLink(apiv1alpha1.LinkType_LINK_TYPE_REQUIRED, remote.String())}},
+		Links: &apiv1alpha1.LinkList{Links: []*apiv1alpha1.Link{itemLink(typ, remote.String()), revisionLink(typ, remote.String())}},
 	}
 	r2 := commit(t, c, req)
-	assertBytes := func(rev *apiv1alpha1.Revision, name string) {
+	assertBytes := func(rev *apiv1alpha1.Revision, name string, byRevision bool, want string) {
 		t.Helper()
 		id := uuid.MustParse(rev.GetId())
 		var unknown string
-		err := db.QueryRow("SELECT hex(unknown_fields) FROM revision_links WHERE source_revision = ? AND type_name = ?", id[:], name).Scan(&unknown)
-		if err != nil || unknown != "A00601" {
-			t.Errorf("unknown_fields (%s) = %q, %v", name, unknown, err)
+		err := db.QueryRow(`SELECT hex(unknown_fields) FROM revision_links
+			WHERE source_revision = ? AND type_name = ? AND (target_revision IS NOT NULL) = ?`, id[:], name, byRevision).Scan(&unknown)
+		if err != nil || unknown != want {
+			t.Errorf("unknown_fields (%s, revision=%t) = %q, %v, want %q", name, byRevision, unknown, err, want)
 		}
 	}
-	assertBytes(r2, "future")
-	assertBytes(r2, "required")
+	assertBytes(r2, "future", false, "A00601")
+	assertBytes(r2, "required", false, "A00601")
+	assertBytes(r2, "required", true, "A00602")
 	req.ExpectedHead, req.Content, req.Links = r2.GetId(), nil, &apiv1alpha1.LinkList{}
 	r3 := commit(t, c, req)
-	assertBytes(r3, "future")
+	assertBytes(r3, "future", false, "A00601")
 	assertLinks(t, r3, req.Links)
+}
 
+func TestRevisionLinks_Noncopyable(t *testing.T) {
+	dir := t.TempDir()
+	s, hs := startTestServerIn(t, dir)
+	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "lyell.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`INSERT INTO link_types (name, major, minor, patch, keeps_target, copyable)
+		VALUES ('future', 1, 0, 0, 0, 0), ('future', 2, 0, 0, 0, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		links *apiv1alpha1.LinkList
+	}{{"引き継ぎ", nil}, {"置き換え", &apiv1alpha1.LinkList{}}} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := createItem(t, s, c, tt.name).GetRevision()
+			id, target := uuid.MustParse(source.GetId()), uuid.New()
+			if _, err := db.Exec(`INSERT INTO revision_links (source_revision, target_item, type_name, type_major)
+				VALUES (?1, ?2, 'future', 1), (?1, ?2, 'future', 2)`, id[:], target[:]); err != nil {
+				t.Fatal(err)
+			}
+			// copyable でないリンクが消えるだけでも, 変更として受け付ける.
+			req := &apiv1alpha1.CommitRevisionRequest{ItemId: source.GetItemId(), ExpectedHead: source.GetId(), Links: tt.links, ValidateOnly: true}
+			if _, err := c.CommitRevision(context.Background(), connect.NewRequest(req)); err != nil {
+				t.Fatalf("CommitRevision(validate_only) error = %v", err)
+			}
+			req.ValidateOnly = false
+			head := uuid.MustParse(commit(t, c, req).GetId())
+			var count, major int
+			err := db.QueryRow("SELECT count(*), coalesce(max(type_major), 0) FROM revision_links WHERE source_revision = ? AND type_name = 'future'",
+				head[:]).Scan(&count, &major)
+			if err != nil || count != 1 || major != 2 {
+				t.Errorf("future リンクの数と major = %d, %d (%v), want 1, 2", count, major, err)
+			}
+		})
+	}
 }
 
 func revisionLink(typ apiv1alpha1.LinkType, id string) *apiv1alpha1.Link {

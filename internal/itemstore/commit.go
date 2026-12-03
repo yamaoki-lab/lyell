@@ -45,9 +45,9 @@ type NewRevision struct {
 	PutOptions []blobstore.PutOption
 	// Links は, 新しい revision からの親以外のリンク. 未知の型を新たに指定するには, LinkTypes に定義が必要.
 	Links []Link
-	// InheritLinks は, Links に代えて From のリンクをすべて引き継ぐ. From が間引かれていれば ErrLinksUnavailable.
+	// InheritLinks は, Links に代えて From の copyable なリンクを引き継ぐ. From が間引かれていれば ErrLinksUnavailable.
 	InheritLinks bool
-	// PreserveUnknownLinks は, Links で置き換える際に From の未知の型のリンクを残す.
+	// PreserveUnknownLinks は, Links で置き換える際に From の未知の型で copyable なリンクを残す.
 	PreserveUnknownLinks bool
 	// LinkTypes は, Links で使う型の定義 (別のマシンから受け取った時等). 登録し, 同じ名前と major 番号の定義があれば, 新しい時だけ置き換える. フラグが登録済みの定義と食い違えば拒否する.
 	LinkTypes []LinkTypeDefinition

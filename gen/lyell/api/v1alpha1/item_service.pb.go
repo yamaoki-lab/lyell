@@ -765,8 +765,8 @@ type CommitRevisionRequest struct {
 	// validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
 	ValidateOnly bool `protobuf:"varint,7,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
 	// links は, 最大128個の親以外のリンク. 未指定なら expected_head のリンクを引き継ぐ.
-	// 指定すると, 知られている型のリンクを置き換える. 空なら知られている型のリンクをすべて消す.
-	// 知らない型のリンクは, 指定の有無にかかわらず引き継ぐ.
+	// 指定すると, この版が知っている型のリンクを置き換える. 空ならこの版が知っている型のリンクをすべて消す.
+	// 知らない型のリンクは, 引き継ぎが許されている型のみ, 指定の有無にかかわらず引き継ぐ.
 	Links         *LinkList `protobuf:"bytes,8,opt,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
