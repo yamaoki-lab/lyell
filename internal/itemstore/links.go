@@ -82,8 +82,19 @@ func (t LinkTarget) validate() error {
 	return nil
 }
 
+// MaxLinks は, 1回の書き込みが唯一の書き込み接続を長く占有しないための, 指定できるリンク数の上限.
+const MaxLinks = 128
+
+// SortLinks は, リンクを読み取り時と同じく型とリンク先の順に並べる.
+func SortLinks(links []Link) {
+	slices.SortFunc(links, compareLinks)
+}
+
 // validateLinks は, 書き込むリンクと一緒に渡された型の定義を DB を参照せずに検証し, リンクを型とリンク先の順に並べて返す. 知らない型のリンクは, defs に定義がある時だけ受け付ける.
-func validateLinks(links []Link, defs []LinkTypeDefinition) ([]Link, error) {
+func validateLinks(links []Link, defs []LinkTypeDefinition, itemID ID) ([]Link, error) {
+	if len(links) > MaxLinks {
+		return nil, fmt.Errorf("%w: リンクは%d個以下である必要があります", ErrInvalid, MaxLinks)
+	}
 	defined := make(map[LinkType]bool, len(defs))
 	for _, d := range defs {
 		if err := d.validate(); err != nil {
@@ -98,7 +109,7 @@ func validateLinks(links []Link, defs []LinkTypeDefinition) ([]Link, error) {
 		defined[d.LinkType] = true
 	}
 	sorted := slices.Clone(links)
-	slices.SortFunc(sorted, compareLinks)
+	SortLinks(sorted)
 	for i, l := range sorted {
 		if err := l.Type.validate(); err != nil {
 			return nil, err
@@ -111,6 +122,9 @@ func validateLinks(links []Link, defs []LinkTypeDefinition) ([]Link, error) {
 		}
 		if err := l.Target.validate(); err != nil {
 			return nil, err
+		}
+		if itemID != (ID{}) && l.Target.Item == itemID {
+			return nil, fmt.Errorf("%w: 自身の item にはリンクできません", ErrInvalid)
 		}
 		if i > 0 && compareLinks(sorted[i-1], l) == 0 {
 			return nil, fmt.Errorf("%w: 同じリンク先への型 %s のリンクが重複しています", ErrInvalid, l.Type.Name)
@@ -152,11 +166,18 @@ func registerLinkTypes(ctx context.Context, tx *sql.Tx, defs []LinkTypeDefinitio
 	return nil
 }
 
-// insertLinks は, revision id からのリンクを記録する. この版は未知のフィールドの列を NULL で書く.
-func insertLinks(ctx context.Context, tx *sql.Tx, id ID, links []Link) error {
+// insertLinks は, revision id からのリンクを記録し, from に同じ型とリンク先の行があれば未知のフィールドを引き継ぐ.
+func insertLinks(ctx context.Context, tx *sql.Tx, id, from ID, links []Link) error {
 	for _, l := range links {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO revision_links (source_revision, target_revision, target_item, type_name, type_major) VALUES (?, ?, ?, ?, ?)",
-			id[:], idColumn(l.Target.Revision), idColumn(l.Target.Item), l.Type.Name, l.Type.Major); err != nil {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO revision_links (source_revision, target_revision, target_item, type_name, type_major, unknown_fields)
+VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?2 IS NOT NULL THEN (
+	SELECT unknown_fields FROM revision_links
+	WHERE target_revision = ?2 AND type_name = ?4 AND type_major = ?5 AND source_revision = ?6
+) ELSE (
+	SELECT unknown_fields FROM revision_links
+	WHERE target_item = ?3 AND type_name = ?4 AND type_major = ?5 AND source_revision = ?6
+) END)`, id[:], idColumn(l.Target.Revision), idColumn(l.Target.Item), l.Type.Name, l.Type.Major, idColumn(from)); err != nil {
 			return fmt.Errorf("リンク (型 %s) を記録できませんでした: %w", l.Type.Name, err)
 		}
 	}
@@ -202,7 +223,7 @@ func readLinks(ctx context.Context, tx *sql.Tx, id ID) ([]Link, error) {
 		return nil, err
 	}
 	// 並びは ValidateCommitRevision が返す Links と同じにする (compareLinks).
-	slices.SortFunc(links, compareLinks)
+	SortLinks(links)
 	return links, nil
 }
 

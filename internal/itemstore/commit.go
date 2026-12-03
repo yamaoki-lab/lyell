@@ -43,8 +43,12 @@ type NewRevision struct {
 	Data io.Reader
 	// PutOptions は, blob を書き込む時のオプション (保存先の指定等).
 	PutOptions []blobstore.PutOption
-	// Links は, 新しい revision からの親以外のリンク. From のリンクは引き継がないので, 残すリンクも全て指定する. この版の Lyell が知らない型のリンクは, LinkTypes にその定義がある時だけ書ける.
+	// Links は, 新しい revision からの親以外のリンク. 未知の型を新たに指定するには, LinkTypes に定義が必要.
 	Links []Link
+	// InheritLinks は, Links に代えて From のリンクをすべて引き継ぐ. From が間引かれていれば ErrLinksUnavailable.
+	InheritLinks bool
+	// PreserveUnknownLinks は, Links で置き換える際に From の未知の型のリンクを残す.
+	PreserveUnknownLinks bool
 	// LinkTypes は, Links で使う型の定義 (別のマシンから受け取った時等). 登録し, 同じ名前と major 番号の定義があれば, 新しい時だけ置き換える. フラグが登録済みの定義と食い違えば拒否する.
 	LinkTypes []LinkTypeDefinition
 }
@@ -81,7 +85,11 @@ func (s *Store) CommitRevision(ctx context.Context, r NewRevision) (ID, error) {
 	if err := registerLinkTypes(ctx, tx, r.LinkTypes, true); err != nil {
 		return ID{}, err
 	}
-	if err := checkChanged(ctx, tx, r, r.Links); err != nil {
+	links, err := resolveRevisionLinks(ctx, tx, r)
+	if err != nil {
+		return ID{}, err
+	}
+	if err := checkChanged(ctx, tx, r, links); err != nil {
 		return ID{}, err
 	}
 	if err := insertRevision(ctx, tx, revID, r.ItemID, r.Content); err != nil {
@@ -92,7 +100,7 @@ func (s *Store) CommitRevision(ctx context.Context, r NewRevision) (ID, error) {
 			return ID{}, fmt.Errorf("親 %s を記録できませんでした: %w", p, err)
 		}
 	}
-	if err := insertLinks(ctx, tx, revID, r.Links); err != nil {
+	if err := insertLinks(ctx, tx, revID, r.From, links); err != nil {
 		return ID{}, err
 	}
 
@@ -129,7 +137,11 @@ func (s *Store) ValidateCommitRevision(ctx context.Context, r NewRevision) (Revi
 	if err := registerLinkTypes(ctx, tx, r.LinkTypes, false); err != nil {
 		return Revision{}, err
 	}
-	if err := checkChanged(ctx, tx, r, r.Links); err != nil {
+	links, err := resolveRevisionLinks(ctx, tx, r)
+	if err != nil {
+		return Revision{}, err
+	}
+	if err := checkChanged(ctx, tx, r, links); err != nil {
 		return Revision{}, err
 	}
 	// Revision と同じく, 同じ item の親を先に, その中は ID 順に返す. 親は全て存在することを検証済み.
@@ -137,7 +149,7 @@ func (s *Store) ValidateCommitRevision(ctx context.Context, r NewRevision) (Revi
 		item, ok := parentItems[p]
 		return item, ok
 	})
-	return Revision{ItemID: r.ItemID, Parents: parents, Links: r.Links, Content: &r.Content}, nil
+	return Revision{ItemID: r.ItemID, Parents: parents, Links: links, Content: &r.Content}, nil
 }
 
 func (s *Store) prepareRevision(ctx context.Context, r NewRevision, recording bool) (NewRevision, error) {
@@ -150,7 +162,7 @@ func (s *Store) prepareRevision(ctx context.Context, r NewRevision, recording bo
 	if err := validateParents(r.From, r.Parents); err != nil {
 		return NewRevision{}, err
 	}
-	links, err := validateLinks(r.Links, r.LinkTypes)
+	links, err := validateLinks(r.Links, r.LinkTypes, r.ItemID)
 	if err != nil {
 		return NewRevision{}, err
 	}

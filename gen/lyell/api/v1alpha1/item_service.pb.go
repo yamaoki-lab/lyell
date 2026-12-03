@@ -58,7 +58,7 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_UPDATE_MASK_WILDCARD FieldViolationReason = 13
 	// FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN は, update_mask のパスが content に存在しないフィールドを指していること. field は update_mask.paths[i].
 	FieldViolationReason_FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN FieldViolationReason = 14
-	// FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の引き継ぎ後の content が, 出力専用のフィールドを除いて expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
+	// FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の引き継ぎ後の content (出力専用のフィールドを除く) と親以外のリンク (順序を問わない) が, expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
 	FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED FieldViolationReason = 15
 	// FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER は, 名前が Windows のファイル名に使えない文字 (< > : " / \ | ? *) を含むこと. field は content.name. 以下の NAME_ で始まる理由はどれも, 自動修正の後の名前に対するもの.
 	FieldViolationReason_FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER FieldViolationReason = 16
@@ -104,6 +104,14 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED FieldViolationReason = 36
 	// FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM は, expected_head 以外の親が同じ item の revision であること. field はその親を指す.
 	FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM FieldViolationReason = 37
+	// FIELD_VIOLATION_REASON_LINK_TYPE_INVALID は, リンクの型が未指定または未対応であること. field は links.links[i].type.
+	FieldViolationReason_FIELD_VIOLATION_REASON_LINK_TYPE_INVALID FieldViolationReason = 38
+	// FIELD_VIOLATION_REASON_LINK_DUPLICATE は, 同じ型とリンク先が重複していること. field は重複した links.links[i].
+	FieldViolationReason_FIELD_VIOLATION_REASON_LINK_DUPLICATE FieldViolationReason = 39
+	// FIELD_VIOLATION_REASON_LINKS_TOO_MANY は, リンクが128個を超えていること. field は links.links.
+	FieldViolationReason_FIELD_VIOLATION_REASON_LINKS_TOO_MANY FieldViolationReason = 40
+	// FIELD_VIOLATION_REASON_LINK_SELF_ITEM は, 自身の item にリンクしていること. field は links.links[i].target.item_id.
+	FieldViolationReason_FIELD_VIOLATION_REASON_LINK_SELF_ITEM FieldViolationReason = 41
 )
 
 // Enum value maps for FieldViolationReason.
@@ -147,6 +155,10 @@ var (
 		35: "FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION",
 		36: "FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED",
 		37: "FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM",
+		38: "FIELD_VIOLATION_REASON_LINK_TYPE_INVALID",
+		39: "FIELD_VIOLATION_REASON_LINK_DUPLICATE",
+		40: "FIELD_VIOLATION_REASON_LINKS_TOO_MANY",
+		41: "FIELD_VIOLATION_REASON_LINK_SELF_ITEM",
 	}
 	FieldViolationReason_value = map[string]int32{
 		"FIELD_VIOLATION_REASON_UNSPECIFIED":                   0,
@@ -187,6 +199,10 @@ var (
 		"FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION":            35,
 		"FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED":       36,
 		"FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM":             37,
+		"FIELD_VIOLATION_REASON_LINK_TYPE_INVALID":             38,
+		"FIELD_VIOLATION_REASON_LINK_DUPLICATE":                39,
+		"FIELD_VIOLATION_REASON_LINKS_TOO_MANY":                40,
+		"FIELD_VIOLATION_REASON_LINK_SELF_ITEM":                41,
 	}
 )
 
@@ -227,7 +243,9 @@ type CreateItemRequest struct {
 	// validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. blob_sha256 を省略した場合は blob の検証を省略する. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
 	ValidateOnly bool `protobuf:"varint,4,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
 	// extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item でのみ指定でき, その場合は必須. asset に指定すると INVALID_ARGUMENT を返す.
-	Extension     string `protobuf:"bytes,5,opt,name=extension,proto3" json:"extension,omitempty"`
+	Extension string `protobuf:"bytes,5,opt,name=extension,proto3" json:"extension,omitempty"`
+	// links は, 最初の revision の親以外のリンク (最大128個).
+	Links         *LinkList `protobuf:"bytes,6,opt,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -288,6 +306,13 @@ func (x *CreateItemRequest) GetExtension() string {
 		return x.Extension
 	}
 	return ""
+}
+
+func (x *CreateItemRequest) GetLinks() *LinkList {
+	if x != nil {
+		return x.Links
+	}
+	return nil
 }
 
 // CreateItemResponse は, CreateItem のレスポンス.
@@ -581,7 +606,7 @@ type ItemEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// item は, item.
 	Item *Item `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
-	// head_revision は, item の head の revision. 親の一覧を含む.
+	// head_revision は, item の head の revision. 親とリンクの一覧を含む.
 	HeadRevision  *Revision `protobuf:"bytes,2,opt,name=head_revision,json=headRevision,proto3" json:"head_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -738,7 +763,11 @@ type CommitRevisionRequest struct {
 	// 値が空のフィールドを指定すると, そのフィールドはクリアされる. asset の blob_sha256 をクリアしようとすると INVALID_ARGUMENT となる. extension item の blob_sha256 は常に空であるため, 空の値でマスクに指定できる. ワイルドカード "*" または存在しないフィールド名の指定も INVALID_ARGUMENT となる. 出力専用フィールドは, 指定されても無視される.
 	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,6,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	// validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
-	ValidateOnly  bool `protobuf:"varint,7,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
+	ValidateOnly bool `protobuf:"varint,7,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
+	// links は, 最大128個の親以外のリンク. 未指定なら expected_head のリンクを引き継ぐ.
+	// 指定すると, 知られている型のリンクを置き換える. 空なら知られている型のリンクをすべて消す.
+	// 知らない型のリンクは, 指定の有無にかかわらず引き継ぐ.
+	Links         *LinkList `protobuf:"bytes,8,opt,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -813,6 +842,13 @@ func (x *CommitRevisionRequest) GetValidateOnly() bool {
 		return x.ValidateOnly
 	}
 	return false
+}
+
+func (x *CommitRevisionRequest) GetLinks() *LinkList {
+	if x != nil {
+		return x.Links
+	}
+	return nil
 }
 
 // CommitRevisionResponse は, CommitRevision のレスポンス.
@@ -957,12 +993,13 @@ var File_lyell_api_v1alpha1_item_service_proto protoreflect.FileDescriptor
 
 const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\n" +
-	"%lyell/api/v1alpha1/item_service.proto\x12\x12lyell.api.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1dlyell/api/v1alpha1/item.proto\"\xda\x01\n" +
+	"%lyell/api/v1alpha1/item_service.proto\x12\x12lyell.api.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1dlyell/api/v1alpha1/item.proto\x1a\x1dlyell/api/v1alpha1/link.proto\"\x8e\x02\n" +
 	"\x11CreateItemRequest\x120\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1c.lyell.api.v1alpha1.ItemKindR\x04kind\x12=\n" +
 	"\acontent\x18\x03 \x01(\v2#.lyell.api.v1alpha1.RevisionContentR\acontent\x12#\n" +
 	"\rvalidate_only\x18\x04 \x01(\bR\fvalidateOnly\x12\x1c\n" +
-	"\textension\x18\x05 \x01(\tR\textensionJ\x04\b\x02\x10\x03R\vblob_sha256\"|\n" +
+	"\textension\x18\x05 \x01(\tR\textension\x122\n" +
+	"\x05links\x18\x06 \x01(\v2\x1c.lyell.api.v1alpha1.LinkListR\x05linksJ\x04\b\x02\x10\x03R\vblob_sha256\"|\n" +
 	"\x12CreateItemResponse\x12,\n" +
 	"\x04item\x18\x01 \x01(\v2\x18.lyell.api.v1alpha1.ItemR\x04item\x128\n" +
 	"\brevision\x18\x02 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\" \n" +
@@ -987,7 +1024,7 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\x12GetRevisionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"O\n" +
 	"\x13GetRevisionResponse\x128\n" +
-	"\brevision\x18\x01 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\"\xa3\x02\n" +
+	"\brevision\x18\x01 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\"\xd7\x02\n" +
 	"\x15CommitRevisionRequest\x12\x17\n" +
 	"\aitem_id\x18\x01 \x01(\tR\x06itemId\x12#\n" +
 	"\rexpected_head\x18\x02 \x01(\tR\fexpectedHead\x12\x18\n" +
@@ -995,13 +1032,14 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\acontent\x18\x05 \x01(\v2#.lyell.api.v1alpha1.RevisionContentR\acontent\x12;\n" +
 	"\vupdate_mask\x18\x06 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12#\n" +
-	"\rvalidate_only\x18\a \x01(\bR\fvalidateOnlyJ\x04\b\x04\x10\x05R\vblob_sha256\"R\n" +
+	"\rvalidate_only\x18\a \x01(\bR\fvalidateOnly\x122\n" +
+	"\x05links\x18\b \x01(\v2\x1c.lyell.api.v1alpha1.LinkListR\x05linksJ\x04\b\x04\x10\x05R\vblob_sha256\"R\n" +
 	"\x16CommitRevisionResponse\x128\n" +
 	"\brevision\x18\x01 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\".\n" +
 	"\tHeadMoved\x12!\n" +
 	"\fcurrent_head\x18\x01 \x01(\tR\vcurrentHead\"$\n" +
 	"\x0eNameSuggestion\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xb2\x0e\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\xe1\x0f\n" +
 	"\x14FieldViolationReason\x12&\n" +
 	"\"FIELD_VIOLATION_REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#FIELD_VIOLATION_REASON_ID_MALFORMED\x10\x01\x120\n" +
@@ -1041,7 +1079,11 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	")FIELD_VIOLATION_REASON_EXTENSION_REQUIRED\x10\"\x12-\n" +
 	")FIELD_VIOLATION_REASON_BLOB_FOR_EXTENSION\x10#\x122\n" +
 	".FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED\x10$\x12,\n" +
-	"(FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM\x10%2\xf0\x03\n" +
+	"(FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM\x10%\x12,\n" +
+	"(FIELD_VIOLATION_REASON_LINK_TYPE_INVALID\x10&\x12)\n" +
+	"%FIELD_VIOLATION_REASON_LINK_DUPLICATE\x10'\x12)\n" +
+	"%FIELD_VIOLATION_REASON_LINKS_TOO_MANY\x10(\x12)\n" +
+	"%FIELD_VIOLATION_REASON_LINK_SELF_ITEM\x10)2\xf0\x03\n" +
 	"\vItemService\x12[\n" +
 	"\n" +
 	"CreateItem\x12%.lyell.api.v1alpha1.CreateItemRequest\x1a&.lyell.api.v1alpha1.CreateItemResponse\x12W\n" +
@@ -1081,38 +1123,41 @@ var file_lyell_api_v1alpha1_item_service_proto_goTypes = []any{
 	(*NameSuggestion)(nil),         // 13: lyell.api.v1alpha1.NameSuggestion
 	(ItemKind)(0),                  // 14: lyell.api.v1alpha1.ItemKind
 	(*RevisionContent)(nil),        // 15: lyell.api.v1alpha1.RevisionContent
-	(*Item)(nil),                   // 16: lyell.api.v1alpha1.Item
-	(*Revision)(nil),               // 17: lyell.api.v1alpha1.Revision
-	(*fieldmaskpb.FieldMask)(nil),  // 18: google.protobuf.FieldMask
+	(*LinkList)(nil),               // 16: lyell.api.v1alpha1.LinkList
+	(*Item)(nil),                   // 17: lyell.api.v1alpha1.Item
+	(*Revision)(nil),               // 18: lyell.api.v1alpha1.Revision
+	(*fieldmaskpb.FieldMask)(nil),  // 19: google.protobuf.FieldMask
 }
 var file_lyell_api_v1alpha1_item_service_proto_depIdxs = []int32{
 	14, // 0: lyell.api.v1alpha1.CreateItemRequest.kind:type_name -> lyell.api.v1alpha1.ItemKind
 	15, // 1: lyell.api.v1alpha1.CreateItemRequest.content:type_name -> lyell.api.v1alpha1.RevisionContent
-	16, // 2: lyell.api.v1alpha1.CreateItemResponse.item:type_name -> lyell.api.v1alpha1.Item
-	17, // 3: lyell.api.v1alpha1.CreateItemResponse.revision:type_name -> lyell.api.v1alpha1.Revision
-	16, // 4: lyell.api.v1alpha1.GetItemResponse.item:type_name -> lyell.api.v1alpha1.Item
-	7,  // 5: lyell.api.v1alpha1.ListItemsResponse.entries:type_name -> lyell.api.v1alpha1.ItemEntry
-	16, // 6: lyell.api.v1alpha1.ItemEntry.item:type_name -> lyell.api.v1alpha1.Item
-	17, // 7: lyell.api.v1alpha1.ItemEntry.head_revision:type_name -> lyell.api.v1alpha1.Revision
-	17, // 8: lyell.api.v1alpha1.GetRevisionResponse.revision:type_name -> lyell.api.v1alpha1.Revision
-	15, // 9: lyell.api.v1alpha1.CommitRevisionRequest.content:type_name -> lyell.api.v1alpha1.RevisionContent
-	18, // 10: lyell.api.v1alpha1.CommitRevisionRequest.update_mask:type_name -> google.protobuf.FieldMask
-	17, // 11: lyell.api.v1alpha1.CommitRevisionResponse.revision:type_name -> lyell.api.v1alpha1.Revision
-	1,  // 12: lyell.api.v1alpha1.ItemService.CreateItem:input_type -> lyell.api.v1alpha1.CreateItemRequest
-	3,  // 13: lyell.api.v1alpha1.ItemService.GetItem:input_type -> lyell.api.v1alpha1.GetItemRequest
-	5,  // 14: lyell.api.v1alpha1.ItemService.ListItems:input_type -> lyell.api.v1alpha1.ListItemsRequest
-	8,  // 15: lyell.api.v1alpha1.ItemService.GetRevision:input_type -> lyell.api.v1alpha1.GetRevisionRequest
-	10, // 16: lyell.api.v1alpha1.ItemService.CommitRevision:input_type -> lyell.api.v1alpha1.CommitRevisionRequest
-	2,  // 17: lyell.api.v1alpha1.ItemService.CreateItem:output_type -> lyell.api.v1alpha1.CreateItemResponse
-	4,  // 18: lyell.api.v1alpha1.ItemService.GetItem:output_type -> lyell.api.v1alpha1.GetItemResponse
-	6,  // 19: lyell.api.v1alpha1.ItemService.ListItems:output_type -> lyell.api.v1alpha1.ListItemsResponse
-	9,  // 20: lyell.api.v1alpha1.ItemService.GetRevision:output_type -> lyell.api.v1alpha1.GetRevisionResponse
-	11, // 21: lyell.api.v1alpha1.ItemService.CommitRevision:output_type -> lyell.api.v1alpha1.CommitRevisionResponse
-	17, // [17:22] is the sub-list for method output_type
-	12, // [12:17] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	16, // 2: lyell.api.v1alpha1.CreateItemRequest.links:type_name -> lyell.api.v1alpha1.LinkList
+	17, // 3: lyell.api.v1alpha1.CreateItemResponse.item:type_name -> lyell.api.v1alpha1.Item
+	18, // 4: lyell.api.v1alpha1.CreateItemResponse.revision:type_name -> lyell.api.v1alpha1.Revision
+	17, // 5: lyell.api.v1alpha1.GetItemResponse.item:type_name -> lyell.api.v1alpha1.Item
+	7,  // 6: lyell.api.v1alpha1.ListItemsResponse.entries:type_name -> lyell.api.v1alpha1.ItemEntry
+	17, // 7: lyell.api.v1alpha1.ItemEntry.item:type_name -> lyell.api.v1alpha1.Item
+	18, // 8: lyell.api.v1alpha1.ItemEntry.head_revision:type_name -> lyell.api.v1alpha1.Revision
+	18, // 9: lyell.api.v1alpha1.GetRevisionResponse.revision:type_name -> lyell.api.v1alpha1.Revision
+	15, // 10: lyell.api.v1alpha1.CommitRevisionRequest.content:type_name -> lyell.api.v1alpha1.RevisionContent
+	19, // 11: lyell.api.v1alpha1.CommitRevisionRequest.update_mask:type_name -> google.protobuf.FieldMask
+	16, // 12: lyell.api.v1alpha1.CommitRevisionRequest.links:type_name -> lyell.api.v1alpha1.LinkList
+	18, // 13: lyell.api.v1alpha1.CommitRevisionResponse.revision:type_name -> lyell.api.v1alpha1.Revision
+	1,  // 14: lyell.api.v1alpha1.ItemService.CreateItem:input_type -> lyell.api.v1alpha1.CreateItemRequest
+	3,  // 15: lyell.api.v1alpha1.ItemService.GetItem:input_type -> lyell.api.v1alpha1.GetItemRequest
+	5,  // 16: lyell.api.v1alpha1.ItemService.ListItems:input_type -> lyell.api.v1alpha1.ListItemsRequest
+	8,  // 17: lyell.api.v1alpha1.ItemService.GetRevision:input_type -> lyell.api.v1alpha1.GetRevisionRequest
+	10, // 18: lyell.api.v1alpha1.ItemService.CommitRevision:input_type -> lyell.api.v1alpha1.CommitRevisionRequest
+	2,  // 19: lyell.api.v1alpha1.ItemService.CreateItem:output_type -> lyell.api.v1alpha1.CreateItemResponse
+	4,  // 20: lyell.api.v1alpha1.ItemService.GetItem:output_type -> lyell.api.v1alpha1.GetItemResponse
+	6,  // 21: lyell.api.v1alpha1.ItemService.ListItems:output_type -> lyell.api.v1alpha1.ListItemsResponse
+	9,  // 22: lyell.api.v1alpha1.ItemService.GetRevision:output_type -> lyell.api.v1alpha1.GetRevisionResponse
+	11, // 23: lyell.api.v1alpha1.ItemService.CommitRevision:output_type -> lyell.api.v1alpha1.CommitRevisionResponse
+	19, // [19:24] is the sub-list for method output_type
+	14, // [14:19] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_lyell_api_v1alpha1_item_service_proto_init() }
@@ -1121,6 +1166,7 @@ func file_lyell_api_v1alpha1_item_service_proto_init() {
 		return
 	}
 	file_lyell_api_v1alpha1_item_proto_init()
+	file_lyell_api_v1alpha1_link_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

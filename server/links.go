@@ -1,0 +1,91 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+
+	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/internal/itemstore"
+)
+
+var linkTypes = map[apiv1alpha1.LinkType]itemstore.LinkType{
+	apiv1alpha1.LinkType_LINK_TYPE_REQUIRED:     itemstore.LinkRequired,
+	apiv1alpha1.LinkType_LINK_TYPE_DERIVED_FROM: itemstore.LinkDerivedFrom,
+	apiv1alpha1.LinkType_LINK_TYPE_BELONGS_TO:   itemstore.LinkBelongsTo,
+}
+
+func parseLinks(list *apiv1alpha1.LinkList, itemID itemstore.ID) ([]itemstore.Link, error) {
+	input := list.GetLinks()
+	if len(input) > itemstore.MaxLinks {
+		return nil, invalidArgument("links.links", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINKS_TOO_MANY, fmt.Errorf("リンクは%d個以下である必要があります", itemstore.MaxLinks)))
+	}
+	links := make([]itemstore.Link, 0, len(input))
+	seen := make(map[itemstore.Link]bool, len(input))
+	for i, message := range input {
+		field := fmt.Sprintf("links.links[%d]", i)
+		typ, ok := linkTypes[message.GetType()]
+		if !ok {
+			return nil, invalidArgument(field+".type", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINK_TYPE_INVALID, errors.New("リンクの型が未指定か未対応です")))
+		}
+		target, err := parseLinkTarget(field+".target", message.GetTarget())
+		if err != nil {
+			return nil, err
+		}
+		if itemID != (itemstore.ID{}) && target.Item == itemID {
+			return nil, invalidArgument(field+".target.item_id", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINK_SELF_ITEM, errors.New("自身の item にはリンクできません")))
+		}
+		link := itemstore.Link{Type: typ, Target: target}
+		if seen[link] {
+			return nil, invalidArgument(field, reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINK_DUPLICATE, errors.New("同じ型とリンク先が重複しています")))
+		}
+		seen[link] = true
+		links = append(links, link)
+	}
+	itemstore.SortLinks(links)
+	return links, nil
+}
+
+func parseLinkTarget(field string, target *apiv1alpha1.LinkTarget) (itemstore.LinkTarget, error) {
+	var out itemstore.LinkTarget
+	var err error
+	switch id := target.GetId().(type) {
+	case *apiv1alpha1.LinkTarget_RevisionId:
+		field += ".revision_id"
+		out.Revision, err = parseID(id.RevisionId)
+	case *apiv1alpha1.LinkTarget_ItemId:
+		field += ".item_id"
+		out.Item, err = parseID(id.ItemId)
+	}
+	if err != nil {
+		return out, invalidArgument(field, err)
+	}
+	if out == (itemstore.LinkTarget{}) {
+		return out, invalidArgument(field, reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_ID_MALFORMED, errors.New("有効なリンク先 ID を指定してください")))
+	}
+	return out, nil
+}
+
+func addProtoLinks(rev *apiv1alpha1.Revision, links []itemstore.Link) {
+	for _, link := range links {
+		var typ apiv1alpha1.LinkType
+		for apiType, storeType := range linkTypes {
+			if storeType == link.Type {
+				typ = apiType
+				break
+			}
+		}
+		if typ == apiv1alpha1.LinkType_LINK_TYPE_UNSPECIFIED {
+			continue
+		}
+		target := &apiv1alpha1.LinkTarget{}
+		if link.Target.Item != (itemstore.ID{}) {
+			target.Id = &apiv1alpha1.LinkTarget_ItemId{ItemId: link.Target.Item.String()}
+		} else {
+			target.Id = &apiv1alpha1.LinkTarget_RevisionId{RevisionId: link.Target.Revision.String()}
+		}
+		if rev.Links == nil {
+			rev.Links = &apiv1alpha1.LinkList{}
+		}
+		rev.Links.Links = append(rev.Links.Links, &apiv1alpha1.Link{Type: typ, Target: target})
+	}
+}

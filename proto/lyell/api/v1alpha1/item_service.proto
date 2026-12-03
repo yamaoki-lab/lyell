@@ -4,6 +4,7 @@ package lyell.api.v1alpha1;
 
 import "google/protobuf/field_mask.proto";
 import "lyell/api/v1alpha1/item.proto";
+import "lyell/api/v1alpha1/link.proto";
 
 option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1";
 
@@ -11,7 +12,7 @@ option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1al
 //
 // 中身のバイト列 (blob) は, この RPC とは別に, 通常の HTTP で /lyell/api/v1alpha1/blobs/sha256/<hex> に対して保存および取得する. RPC では blob の SHA-256 と, 拡張機能が検査する revision のデータを受け渡す.
 service ItemService {
-  // CreateItem は, asset または拡張機能の item を最初の revision と共に作成する.
+  // CreateItem は, asset または拡張機能の item を最初の revision と共に作成する. 最初の revision にも親以外のリンクを指定できる.
   // blob_sha256 を指定した際に blob が存在しなければ, FAILED_PRECONDITION を返す.
   // 拡張機能の item では blob_sha256 を指定できない. 拡張機能が未登録なら FAILED_PRECONDITION を, データを拒否した場合は INVALID_ARGUMENT を返す.
   rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
@@ -26,13 +27,13 @@ service ItemService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // GetRevision は, revision を, 親の一覧と共に返す. 存在しなければ NOT_FOUND を返す.
+  // GetRevision は, revision を, 親とリンクの一覧と共に返す. 存在しなければ NOT_FOUND を返す.
   rpc GetRevision(GetRevisionRequest) returns (GetRevisionResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
   // CommitRevision は, item に revision を追加し, item の head をその revision へ進める. fast-forward のみを受け付ける.
-  // 統合でない (親が1つの) revision の引き継ぎ後の content が, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
+  // 統合でない (親が1つの) revision の引き継ぎ後の content と親以外のリンクが, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
   // head が expected_head から変更されていたら, 何も記録せずに ABORTED を返し, 詳細情報に HeadMoved を付与する.
   // blob が存在しなければ, FAILED_PRECONDITION を返す. 引き継ぎ元となる expected_head の revision が間引かれていても, FAILED_PRECONDITION を返す.
   // 拡張機能の item では blob_sha256 を指定できない. extension_data が変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
@@ -52,6 +53,8 @@ message CreateItemRequest {
   bool validate_only = 4;
   // extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item でのみ指定でき, その場合は必須. asset に指定すると INVALID_ARGUMENT を返す.
   string extension = 5;
+  // links は, 最初の revision の親以外のリンク (最大128個).
+  LinkList links = 6;
 }
 
 // CreateItemResponse は, CreateItem のレスポンス.
@@ -102,7 +105,7 @@ message ListItemsResponse {
 message ItemEntry {
   // item は, item.
   Item item = 1;
-  // head_revision は, item の head の revision. 親の一覧を含む.
+  // head_revision は, item の head の revision. 親とリンクの一覧を含む.
   Revision head_revision = 2;
 }
 
@@ -136,6 +139,10 @@ message CommitRevisionRequest {
   google.protobuf.FieldMask update_mask = 6;
   // validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
   bool validate_only = 7;
+  // links は, 最大128個の親以外のリンク. 未指定なら expected_head のリンクを引き継ぐ.
+  // 指定すると, 知られている型のリンクを置き換える. 空なら知られている型のリンクをすべて消す.
+  // 知らない型のリンクは, 指定の有無にかかわらず引き継ぐ.
+  LinkList links = 8;
 }
 
 // CommitRevisionResponse は, CommitRevision のレスポンス.
@@ -190,7 +197,7 @@ enum FieldViolationReason {
   FIELD_VIOLATION_REASON_UPDATE_MASK_WILDCARD = 13;
   // FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN は, update_mask のパスが content に存在しないフィールドを指していること. field は update_mask.paths[i].
   FIELD_VIOLATION_REASON_UPDATE_MASK_FIELD_UNKNOWN = 14;
-  // FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の引き継ぎ後の content が, 出力専用のフィールドを除いて expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
+  // FIELD_VIOLATION_REASON_REVISION_UNCHANGED は, 親が1つの revision の引き継ぎ後の content (出力専用のフィールドを除く) と親以外のリンク (順序を問わない) が, expected_head の revision と同じであること. field は content. 親が2つ (統合) なら, 同じでも受け付ける.
   FIELD_VIOLATION_REASON_REVISION_UNCHANGED = 15;
   // FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER は, 名前が Windows のファイル名に使えない文字 (< > : " / \ | ? *) を含むこと. field は content.name. 以下の NAME_ で始まる理由はどれも, 自動修正の後の名前に対するもの.
   FIELD_VIOLATION_REASON_NAME_FORBIDDEN_CHARACTER = 16;
@@ -236,4 +243,12 @@ enum FieldViolationReason {
   FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED = 36;
   // FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM は, expected_head 以外の親が同じ item の revision であること. field はその親を指す.
   FIELD_VIOLATION_REASON_PARENTS_SAME_ITEM = 37;
+  // FIELD_VIOLATION_REASON_LINK_TYPE_INVALID は, リンクの型が未指定または未対応であること. field は links.links[i].type.
+  FIELD_VIOLATION_REASON_LINK_TYPE_INVALID = 38;
+  // FIELD_VIOLATION_REASON_LINK_DUPLICATE は, 同じ型とリンク先が重複していること. field は重複した links.links[i].
+  FIELD_VIOLATION_REASON_LINK_DUPLICATE = 39;
+  // FIELD_VIOLATION_REASON_LINKS_TOO_MANY は, リンクが128個を超えていること. field は links.links.
+  FIELD_VIOLATION_REASON_LINKS_TOO_MANY = 40;
+  // FIELD_VIOLATION_REASON_LINK_SELF_ITEM は, 自身の item にリンクしていること. field は links.links[i].target.item_id.
+  FIELD_VIOLATION_REASON_LINK_SELF_ITEM = 41;
 }

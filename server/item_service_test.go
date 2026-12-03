@@ -388,9 +388,9 @@ func TestCommitRevision_RejectsUnchanged(t *testing.T) {
 	// 統合は, 中身が変わらなくても2つの履歴をまとめた記録なので受け付ける.
 	merged := commit(t, c, &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: r1.GetId(), Parents: []string{r1.GetId(), other}})
 
-	// expected_head が間引かれていて中身を比較できない場合は, 変更があったものとして記録する. 引き継ぎができないため, 全てのフィールドを指定する.
+	// expected_head が間引かれていて中身を比較できない場合は, 変更があったものとして記録する. 引き継ぎができないため, 全てのフィールドとリンクを指定する.
 	thinRevision(t, filepath.Join(dir, "lyell.db"), merged.GetId())
-	commit(t, c, &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: merged.GetId(), Content: &apiv1alpha1.RevisionContent{BlobSha256: same}, UpdateMask: mask("blob_sha256", "name")})
+	commit(t, c, &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: merged.GetId(), Content: &apiv1alpha1.RevisionContent{BlobSha256: same}, UpdateMask: mask("blob_sha256", "name"), Links: &apiv1alpha1.LinkList{}})
 }
 
 // thinRevision は, DB を直接書き換えて, 指定した id の revision の中身を間引く. 間引く API はまだ無い.
@@ -431,8 +431,14 @@ func TestCommitRevision_ThinnedExpectedHead(t *testing.T) {
 		// blob_sha256 だけを指定しても, name を引き継ぐので記録できない.
 		_, err = c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: r1, Content: &apiv1alpha1.RevisionContent{BlobSha256: putBlob(t, s, "r2")}}))
 		wantCode(t, "間引かれた head から name を引き継ぐ CommitRevision()", err, connect.CodeFailedPrecondition)
-		// update_mask に全てのフィールドを指定すれば, 引き継ぐものが無いため記録できる. 空の name は, update_mask に指定すれば消去として扱う.
-		commit(t, c, &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: r1, Content: &apiv1alpha1.RevisionContent{BlobSha256: putBlob(t, s, "r2")}, UpdateMask: mask("blob_sha256", "name")})
+		// content をすべて指定しても, リンクを引き継ぐ場合は記録できない.
+		req.Content = &apiv1alpha1.RevisionContent{BlobSha256: putBlob(t, s, "r2")}
+		req.UpdateMask = mask("blob_sha256", "name")
+		_, err = c.CommitRevision(ctx, connect.NewRequest(req))
+		wantCode(t, "間引かれた head からリンクを引き継ぐ CommitRevision()", err, connect.CodeFailedPrecondition)
+		wantCommitValidationError(t, c, req, err)
+		req.Links = &apiv1alpha1.LinkList{}
+		commit(t, c, req)
 	})
 
 	t.Run("head が動いている", func(t *testing.T) {
@@ -442,7 +448,7 @@ func TestCommitRevision_ThinnedExpectedHead(t *testing.T) {
 		thinRevision(t, filepath.Join(dir, "lyell.db"), r1)
 
 		// 古い expected_head が間引かれていても, 早送りでない時と同じく ABORTED と現在の head を返す.
-		req := &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: r1}
+		req := &apiv1alpha1.CommitRevisionRequest{ItemId: itemID, ExpectedHead: r1, Content: &apiv1alpha1.RevisionContent{BlobSha256: created.GetRevision().GetContent().GetBlobSha256()}, UpdateMask: mask("blob_sha256", "name")}
 		_, err := c.CommitRevision(ctx, connect.NewRequest(req))
 		wantCode(t, "間引かれた古い head から引き継ぐ CommitRevision()", err, connect.CodeAborted)
 		wantCommitValidationError(t, c, req, err)

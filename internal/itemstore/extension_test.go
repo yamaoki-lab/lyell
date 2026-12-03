@@ -278,7 +278,7 @@ func TestValidateCommitRevision_DoesNotDeadlockWithOneReadConn(t *testing.T) {
 	s.read.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	links := []Link{{Type: LinkDerivedFrom, Target: LinkTarget{Item: item.ID}}}
+	links := []Link{{Type: LinkDerivedFrom, Target: LinkTarget{Revision: item.Head}}}
 	if _, err := s.ValidateCommitRevision(ctx, NewRevision{ItemID: item.ID, From: item.Head, Content: testContent("a"), Links: links}); err != nil {
 		t.Fatalf("ValidateCommitRevision() error = %v, want nil", err)
 	}

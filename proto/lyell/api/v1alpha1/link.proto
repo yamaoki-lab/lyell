@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package lyell.api.v1alpha1;
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1";
+
+// LinkType は, この版の API が受け付ける親以外のリンクの型.
+enum LinkType {
+  // 型が指定されていないことを表す. リクエストでは使用できない.
+  LINK_TYPE_UNSPECIFIED = 0;
+  // この revision が必要とするリンク先.
+  LINK_TYPE_REQUIRED = 1;
+  // この revision の派生元.
+  LINK_TYPE_DERIVED_FROM = 2;
+  // この revision が属する対象.
+  LINK_TYPE_BELONGS_TO = 3;
+}
+
+// LinkTarget は, 特定の revision または item (開く時点の head) への参照. リンク先はこのマシンに無くてもよい.
+message LinkTarget {
+  // id は, リンク先の識別子.
+  oneof id {
+    // revision_id は, 特定の revision の ID.
+    string revision_id = 1;
+    // item_id は, item の ID.
+    string item_id = 2;
+  }
+}
+
+// Link は, revision からの親以外の型付きリンク.
+message Link {
+  // type は, リンクの型.
+  LinkType type = 1;
+  // target は, リンク先.
+  LinkTarget target = 2;
+}
+
+// LinkList は, 空のリンク一覧と未指定を区別するためのメッセージ.
+message LinkList {
+  // links は, 親以外のリンクの一覧.
+  repeated Link links = 1;
+}
