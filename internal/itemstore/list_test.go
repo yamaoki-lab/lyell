@@ -2,8 +2,10 @@ package itemstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +113,92 @@ func TestListItems_ReturnsHeadRevision(t *testing.T) {
 	}
 	if e := got.Entries[0]; e.Item.Head != r2 || !reflect.DeepEqual(e.Head, want) {
 		t.Errorf("取得した item = %+v, want head %s の revision %+v", e, r2, want)
+	}
+}
+
+func TestListItems_HeadRelationsAcrossPages(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	items := createTestItems(t, s, 4)
+
+	// 別の item の親の ID を先に生成し, 親の順序が単なる ID 順ではないことを確かめる.
+	wantParents := []ID{items[1].Head, items[0].Head}
+	wantLinks := []Link{
+		{Type: LinkDerivedFrom, Target: LinkTarget{Item: items[0].ID}},
+		{Type: LinkDerivedFrom, Target: LinkTarget{Item: items[3].ID}},
+		{Type: LinkDerivedFrom, Target: LinkTarget{Revision: items[3].Head}},
+		{Type: LinkRequired, Target: LinkTarget{Revision: items[0].Head}},
+	}
+	merge, err := s.CommitRevision(ctx, NewRevision{
+		ItemID: items[1].ID, From: items[1].Head,
+		Parents: []ID{items[0].Head, items[1].Head},
+		Links:   []Link{wantLinks[3], wantLinks[2], wantLinks[1], wantLinks[0]},
+		Content: testContent("merge"), Data: strings.NewReader("merge"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missing := ID(testID(1))
+	otherLink := Link{Type: LinkRequired, Target: LinkTarget{Item: items[1].ID}}
+	next, err := s.CommitRevision(ctx, NewRevision{
+		ItemID: items[2].ID, From: items[2].Head,
+		Links: []Link{otherLink}, Content: testContent("next"), Data: strings.NewReader("next"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 親の行だけが届いていて, 親の revision がこのマシンにない状態を作る.
+	if err := inTx(t, s, func(tx *sql.Tx) error {
+		return insertTestLink(tx, next[:], missing[:], nil, LinkParent.Name)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	heads := []ID{items[0].Head, merge, next, items[3].Head}
+	parents := [][]ID{nil, wantParents, {items[2].Head, missing}, nil}
+	links := [][]Link{nil, wantLinks, {otherLink}, nil}
+	want := make([]ItemEntry, len(items))
+	for i, item := range items {
+		head, err := s.Revision(ctx, heads[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(head.Parents, parents[i]) || !reflect.DeepEqual(head.Links, links[i]) {
+			t.Fatalf("Revision(%s) の親 = %v, リンク = %v, want %v, %v", head.ID, head.Parents, head.Links, parents[i], links[i])
+		}
+		item.Head = heads[i]
+		want[i] = ItemEntry{Item: item, Head: head}
+	}
+	reversed := slices.Clone(want)
+	slices.Reverse(reversed)
+
+	for _, tt := range []struct {
+		name  string
+		order Order
+		limit int
+		want  []ItemEntry
+	}{
+		{"昇順でページをまたぐ", OrderIDAscending, 2, want},
+		{"降順で1ページに複数のリンク元を含む", OrderIDDescending, 3, reversed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := ListOptions{Order: tt.order, Limit: tt.limit}
+			for start := 0; start < len(tt.want); start += tt.limit {
+				end := min(start+tt.limit, len(tt.want))
+				page, err := s.ListItems(ctx, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if page.TotalSize != len(tt.want) || page.More != (end < len(tt.want)) {
+					t.Errorf("開始位置 %d: TotalSize = %d, More = %t, want %d, %t", start, page.TotalSize, page.More, len(tt.want), end < len(tt.want))
+				}
+				if !reflect.DeepEqual(page.Entries, tt.want[start:end]) {
+					t.Errorf("開始位置 %d: Entries = %+v, want %+v", start, page.Entries, tt.want[start:end])
+				}
+				opts.StartAfter = tt.want[end-1].Item.ID
+			}
+		})
 	}
 }
 
