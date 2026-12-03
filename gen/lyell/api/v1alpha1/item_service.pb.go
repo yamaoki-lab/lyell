@@ -52,7 +52,7 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_PAGE_TOKEN_MALFORMED FieldViolationReason = 10
 	// FIELD_VIOLATION_REASON_PAGE_TOKEN_MISMATCH は, page_token を next_page_token として返したリクエストと, filter または order_by が異なること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_PAGE_TOKEN_MISMATCH FieldViolationReason = 11
-	// FIELD_VIOLATION_REASON_BLOB_SHA256_REQUIRED は, 必須の blob_sha256 が空であること. CommitRevision では, update_mask に blob_sha256 を指定して値を空にした場合.
+	// FIELD_VIOLATION_REASON_BLOB_SHA256_REQUIRED は, 必須の blob_sha256 が空であることを意味する. CommitRevision では, asset の update_mask に blob_sha256 が指定されており, かつその値が空である場合がこれに該当する.
 	FieldViolationReason_FIELD_VIOLATION_REASON_BLOB_SHA256_REQUIRED FieldViolationReason = 12
 	// FIELD_VIOLATION_REASON_UPDATE_MASK_WILDCARD は, update_mask にワイルドカード "*" が指定されていること. field は update_mask.paths[i].
 	FieldViolationReason_FIELD_VIOLATION_REASON_UPDATE_MASK_WILDCARD FieldViolationReason = 13
@@ -731,7 +731,7 @@ type CommitRevisionRequest struct {
 	// content は, 新しい revision の中身. update_mask で変更の対象にしなかったフィールドは, expected_head の revision から引き継ぐ. blob_sha256 を変更する場合は, blob を事前に保存しておく必要がある. 出力専用のフィールドは, 設定しても無視する.
 	Content *RevisionContent `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
 	// update_mask は, content のうち変更するフィールド (AIP-134). パスには content 内のフィールド名 (例: blob_sha256) を指定する. 省略するか空の場合は, content で値が設定されているフィールドを変更する.
-	// 値を空にしたフィールドを指定すると, そのフィールドを消去する. ただし blob_sha256 は消去できず, INVALID_ARGUMENT になる. ワイルドカード "*" や存在しないフィールド名も INVALID_ARGUMENT になる. 出力専用のフィールドは, 指定しても無視する.
+	// 値が空のフィールドを指定すると, そのフィールドはクリアされる. asset の blob_sha256 をクリアしようとすると INVALID_ARGUMENT となる. extension item の blob_sha256 は常に空であるため, 空の値でマスクに指定できる. ワイルドカード "*" または存在しないフィールド名の指定も INVALID_ARGUMENT となる. 出力専用フィールドは, 指定されても無視される.
 	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,6,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	// validate_only が true なら, リクエストを検証し, 何も保存せずにレスポンスを返す. 検証に失敗した場合は, validate_only が false の場合と同じエラーと詳細情報を返す.
 	ValidateOnly  bool `protobuf:"varint,7,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`

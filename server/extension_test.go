@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	storagev1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/storage/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
@@ -202,10 +204,14 @@ func TestOpen_ExtensionRegistration(t *testing.T) {
 }
 
 func TestExtensionItem_CreateAndCommit(t *testing.T) {
-	ctx := t.Context()
+	type contextKey struct{}
+	ctx := context.WithValue(t.Context(), contextKey{}, "request")
 	const name = "lyell.clock"
 	var validated []*apiv1alpha1.Revision
-	ext := testExtension(func(_ context.Context, req extension.ValidateRequest) error {
+	ext := testExtension(func(ctx context.Context, req extension.ValidateRequest) error {
+		if got := ctx.Value(contextKey{}); got != "request" {
+			t.Errorf("Validate に渡されたコンテキストの値は %v ですが, request である必要があります", got)
+		}
 		validated = append(validated, req.Revision)
 		if string(req.Revision.GetContent().GetExtensionData()) == "拒否" {
 			return errors.New("このデータは使えません")
@@ -240,7 +246,7 @@ func TestExtensionItem_CreateAndCommit(t *testing.T) {
 	}
 	detail, err := ce.Details()[0].Value()
 	failure, ok := detail.(*errdetails.PreconditionFailure)
-	if err != nil || !ok || len(failure.Violations) != 1 || failure.Violations[0].Type != "EXTENSION_NOT_REGISTERED" {
+	if err != nil || !ok || len(failure.Violations) != 1 || failure.Violations[0].Type != "EXTENSION_NOT_REGISTERED" || failure.Violations[0].Subject != "lyell.missing" {
 		t.Fatalf("未登録の詳細: %v, %v", detail, err)
 	}
 	_, err = create(name, "", "拒否", true)
@@ -295,5 +301,127 @@ func TestExtensionItem_CreateAndCommit(t *testing.T) {
 	}
 	if len(validated) != 6 {
 		t.Errorf("検査回数 = %d, want 6", len(validated))
+	}
+}
+
+func TestCommitRevision_AssetIgnoresUnmaskedExtensionData(t *testing.T) {
+	s, c := newTestServer(t)
+	created := createItem(t, s, c, "a")
+	rev := commit(t, c, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: created.Item.Id, ExpectedHead: created.Item.Head,
+		Content:    &apiv1alpha1.RevisionContent{Name: "renamed", ExtensionData: []byte("ignored")},
+		UpdateMask: mask("name"),
+	})
+	if content := rev.GetContent(); content.GetName() != "renamed" || len(content.GetExtensionData()) != 0 {
+		t.Errorf("コミットされた content は %v ですが, extension_data なしで名前が変更されている必要があります", content)
+	}
+}
+
+func TestExtensionItem_ValidatesThroughAPI(t *testing.T) {
+	ctx := t.Context()
+	const name = "lyell.clock"
+	calls := make(chan *apiv1alpha1.Revision, 4)
+	ext := testExtension(func(_ context.Context, req extension.ValidateRequest) error {
+		select {
+		case calls <- req.Revision:
+			return nil
+		default:
+			return errors.New("Validate の呼び出し回数が多すぎます")
+		}
+	})
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "lyell.db")
+	_, hs := startTestServerWithConfig(t, Config{
+		DBPath: dbPath, BlobDir: filepath.Join(dir, "blobs"),
+		Extensions: []extension.Registration{{Name: name, Extension: ext}},
+	})
+	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
+	create := func(data []byte) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {
+		return c.CreateItem(ctx, connect.NewRequest(&apiv1alpha1.CreateItemRequest{
+			Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: name,
+			Content: &apiv1alpha1.RevisionContent{ExtensionData: data},
+		}))
+	}
+	wantCall := func(itemID, data string) {
+		t.Helper()
+		select {
+		case got := <-calls:
+			if got.GetId() != "" || got.GetItemId() != itemID || string(got.GetContent().GetExtensionData()) != data {
+				t.Errorf("Validate に渡された revision は %v ですが, ID なし, item_id %q, extension_data %q である必要があります", got, itemID, data)
+			}
+		default:
+			t.Error("Validate が呼び出されませんでした")
+		}
+	}
+	wantNoCall := func() {
+		t.Helper()
+		select {
+		case got := <-calls:
+			t.Errorf("Validate が呼び出されました: item_id = %q, extension_data の長さ = %d", got.GetItemId(), len(got.GetContent().GetExtensionData()))
+		default:
+		}
+	}
+
+	_, err := create(make([]byte, (16<<10)+1))
+	wantCode(t, "CreateItem (extension_data が上限超過)", err, connect.CodeInvalidArgument)
+	wantNoCall()
+
+	created, err := create([]byte("initial"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, head := created.Msg.GetItem().GetId(), created.Msg.GetItem().GetHead()
+	wantCall("", "initial")
+	changed := commit(t, c, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: id, ExpectedHead: head,
+		Content: &apiv1alpha1.RevisionContent{ExtensionData: []byte("changed")},
+	})
+	wantCall(id, "changed")
+
+	head = changed.GetId()
+	thinRevision(t, dbPath, head)
+	_, err = c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
+		ItemId: id, ExpectedHead: head,
+		Content: &apiv1alpha1.RevisionContent{Name: "renamed"},
+	}))
+	wantCode(t, "間引かれた head から extension_data を継承する CommitRevision()", err, connect.CodeFailedPrecondition)
+	wantNoCall()
+
+	// extension item は blob を持たないため, name と extension_data のみでその content が構成される.
+	cleared := commit(t, c, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: id, ExpectedHead: head,
+		Content:    &apiv1alpha1.RevisionContent{Name: "renamed"},
+		UpdateMask: mask("name", "extension_data"),
+	})
+	wantCall(id, "")
+	if content := cleared.GetContent(); content.GetName() != "renamed" || len(content.GetExtensionData()) != 0 {
+		t.Errorf("コミットされた content は %v ですが, extension_data なしで名前が変更されている必要があります", content)
+	}
+
+	commit(t, c, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: id, ExpectedHead: cleared.GetId(),
+		Content:    &apiv1alpha1.RevisionContent{Name: "renamed again"},
+		UpdateMask: mask("name", "blob_sha256"),
+	})
+	wantNoCall()
+}
+
+func TestValidateExtension_PropagatesContextErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code connect.Code
+	}{
+		{context.Canceled, connect.CodeCanceled},
+		{context.DeadlineExceeded, connect.CodeDeadlineExceeded},
+	} {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			const name = "lyell.clock"
+			ext := testExtension(func(context.Context, extension.ValidateRequest) error {
+				return fmt.Errorf("検証が停止されました: %w", tc.err)
+			})
+			svc := &itemService{extensions: map[string]extension.Extension{name: ext}}
+			err := svc.validateExtension(t.Context(), name, itemstore.Revision{})
+			wantCode(t, "Validate", err, tc.code)
+		})
 	}
 }
