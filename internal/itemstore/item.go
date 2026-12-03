@@ -108,11 +108,11 @@ type NewItem struct {
 //
 // blob があれば, 保存先が対応する範囲で先にその名前を永続化する. item と revision は, その後, 1つのトランザクションで記録する. 逆の順にすると, 記録した後にクラッシュした場合に, 存在しない blob を指す revision が残る. この順なら, 途中でクラッシュしても孤立した blob が残るだけで, 後の GC で回収できる.
 func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
-	content, err := s.prepareNewItem(ctx, n, true, true)
+	links, err := validateLinks(n.Links, n.LinkTypes)
 	if err != nil {
 		return Item{}, err
 	}
-	links, err := validateLinks(n.Links, n.LinkTypes)
+	content, err := s.prepareNewItem(ctx, n, true, true)
 	if err != nil {
 		return Item{}, err
 	}

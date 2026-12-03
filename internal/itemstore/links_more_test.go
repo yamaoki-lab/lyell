@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +55,8 @@ func TestLinks_RecordedAndFoundByTarget(t *testing.T) {
 	}
 
 	// 次の revision は From のリンクを引き継がず, 渡したリンクだけを持つ. 親はリンクに含めない.
-	next := []Link{{Type: LinkDerivedFrom, Target: onItem}, {Type: LinkRequired, Target: LinkTarget{Revision: missing}}}
+	wantNext := []Link{{Type: LinkDerivedFrom, Target: onItem}, {Type: LinkRequired, Target: LinkTarget{Revision: missing}}}
+	next := []Link{wantNext[1], wantNext[0]}
 	preview, err := s.ValidateCommitRevision(ctx, NewRevision{ItemID: rendition.ID, From: rendition.Head, Content: testContent("r"), Links: next})
 	if err != nil {
 		t.Fatalf("ValidateCommitRevision() error = %v, want nil", err)
@@ -66,16 +68,16 @@ func TestLinks_RecordedAndFoundByTarget(t *testing.T) {
 	if rev, err = s.Revision(ctx, head); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(rev.Links, next) || !reflect.DeepEqual(preview.Links, next) {
-		t.Errorf("Revision().Links = %+v, ValidateCommitRevision().Links = %+v, want %+v", rev.Links, preview.Links, next)
+	if !reflect.DeepEqual(rev.Links, wantNext) || !reflect.DeepEqual(preview.Links, wantNext) {
+		t.Errorf("Revision().Links = %+v, ValidateCommitRevision().Links = %+v, want %+v", rev.Links, preview.Links, wantNext)
 	}
 	list, err := s.ListItems(ctx, ListOptions{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range list.Entries {
-		if e.Item.ID == rendition.ID && !reflect.DeepEqual(e.Head.Links, next) {
-			t.Errorf("ListItems() の head の Links = %+v, want %+v", e.Head.Links, next)
+		if e.Item.ID == rendition.ID && !reflect.DeepEqual(e.Head.Links, wantNext) {
+			t.Errorf("ListItems() の head の Links = %+v, want %+v", e.Head.Links, wantNext)
 		}
 	}
 
@@ -106,6 +108,68 @@ func TestLinks_RecordedAndFoundByTarget(t *testing.T) {
 	}
 	if _, err := s.LinksTo(ctx, LinkTarget{}, LinkRequired); !errors.Is(err, ErrInvalid) {
 		t.Errorf("リンク先の無い LinksTo() error = %v, want ErrInvalid", err)
+	}
+}
+
+func TestLinks_DistinguishesItemTargetsAndMajorVersions(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	first := LinkTarget{Item: ID(testID(1))}
+	second := LinkTarget{Item: ID(testID(2))}
+	requiredV2 := LinkType{Name: LinkRequired.Name, Major: 2}
+	want := []Link{
+		{Type: LinkRequired, Target: first},
+		{Type: LinkRequired, Target: second},
+		{Type: requiredV2, Target: first},
+	}
+	item := newTestItem("both majors")
+	item.Links = []Link{want[2], want[1], want[0]}
+	item.LinkTypes = []LinkTypeDefinition{{LinkType: requiredV2}}
+	created, err := s.CreateItem(ctx, item)
+	if err != nil {
+		t.Fatalf("CreateItem() error = %v, want nil", err)
+	}
+	rev, err := s.Revision(ctx, created.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rev.Links, want) {
+		t.Errorf("Revision().Links = %+v, want %+v", rev.Links, want)
+	}
+
+	for _, typ := range []LinkType{LinkRequired, requiredV2} {
+		if got := linksTo(t, s, first, typ); !slices.Equal(got, []ID{created.Head}) {
+			t.Errorf("LinksTo(%s, major %d) = %v, want [%s]", first.Item, typ.Major, got, created.Head)
+		}
+	}
+}
+
+func TestLinks_TypeNameLength(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	item, err := s.CreateItem(ctx, newTestItem("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, length := range []int{64, 65} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			typ := LinkType{Name: strings.Repeat("a", length), Major: 1}
+			links := []Link{{Type: typ, Target: LinkTarget{Item: item.ID}}}
+			defs := []LinkTypeDefinition{{LinkType: typ}}
+			var want error
+			if length == 65 {
+				want = ErrInvalid
+			}
+			revision := NewRevision{ItemID: item.ID, From: item.Head, Content: testContent("a"), Links: links, LinkTypes: defs}
+			if _, err := s.ValidateCommitRevision(ctx, revision); !errors.Is(err, want) {
+				t.Errorf("ValidateCommitRevision() error = %v, want %v", err, want)
+			}
+			created := newTestItem("b")
+			created.Links, created.LinkTypes = links, defs
+			if _, err := s.CreateItem(ctx, created); !errors.Is(err, want) {
+				t.Errorf("CreateItem() error = %v, want %v", err, want)
+			}
+		})
 	}
 }
 
@@ -210,6 +274,18 @@ func TestLinks_UnknownTypeNeedsDefinition(t *testing.T) {
 		t.Errorf("知らない型のリンク = %+v, want %s", rev.Links, thumb.Name)
 	}
 
+	// 検証だけでは, 登録済みの定義を新しい版に置き換えない.
+	preview := NewRevision{
+		ItemID: item.ID, From: head, Content: testContent("a"), Links: rev.Links,
+		LinkTypes: []LinkTypeDefinition{def(1, 1, false, "preview")},
+	}
+	if _, err := s.ValidateCommitRevision(ctx, preview); err != nil {
+		t.Fatalf("新しい定義付きの ValidateCommitRevision() error = %v, want nil", err)
+	}
+	if got := linkTypeRow(t, s, thumb); got != "1.0 0 1 u1" {
+		t.Errorf("検証後の定義 = %q, want 1.0 0 1 u1", got)
+	}
+
 	// 登録済みでも, この版からは定義無しで知らない型のリンクを書けない.
 	if err := commit("cc"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("登録済みの知らない型を定義無しで書いた error = %v, want ErrInvalid", err)
@@ -237,6 +313,11 @@ func TestLinks_UnknownTypeNeedsDefinition(t *testing.T) {
 	before := countRevisions(t, s)
 	if err := commit("eeeeeeeeeeee", def(3, 0, true, "")); !errors.Is(err, ErrInvalid) {
 		t.Errorf("フラグが食い違う定義の error = %v, want ErrInvalid", err)
+	}
+	copyableConflict := def(3, 0, false, "")
+	copyableConflict.Copyable = false
+	if err := commit("copyable", copyableConflict); !errors.Is(err, ErrInvalid) {
+		t.Errorf("copyable が食い違う定義の error = %v, want ErrInvalid", err)
 	}
 	conflict := LinkTypeDefinition{LinkType: LinkRequired, Minor: 1, KeepsTarget: false, Copyable: true}
 	if _, err := s.CommitRevision(ctx, NewRevision{ItemID: item.ID, From: head, Content: testContent("f"), Data: strings.NewReader("f"), LinkTypes: []LinkTypeDefinition{conflict}}); !errors.Is(err, ErrInvalid) {
@@ -318,6 +399,8 @@ func TestCommitRevision_RejectsUnchangedRevision(t *testing.T) {
 		{"リンクだけを足す", named("n"), link, nil},
 		{"同じリンクのまま", named("n"), link, ErrUnchanged},
 		{"リンクの型だけを変える", named("n"), []Link{{Type: LinkRequired, Target: LinkTarget{Item: other.ID}}}, nil},
+		{"リンクを 2 つにする", named("n"), []Link{link[0], {Type: LinkRequired, Target: link[0].Target}}, nil},
+		{"リンクの順だけを変える", named("n"), []Link{{Type: LinkRequired, Target: link[0].Target}, link[0]}, ErrUnchanged},
 		{"リンクを外す", named("n"), nil, nil},
 		{"body (名前) だけを変える", named("m"), nil, nil},
 		{"blob だけを変える", func() Content { c := named("m"); c.Blob = testContent("o").Blob; return c }(), nil, nil},
