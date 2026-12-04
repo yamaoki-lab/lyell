@@ -383,6 +383,7 @@ func TestExtensionItem_ValidatesThroughAPI(t *testing.T) {
 	_, err = c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
 		ItemId: id, ExpectedHead: head,
 		Content: &apiv1alpha1.RevisionContent{Name: "renamed"},
+		Links:   &apiv1alpha1.LinkList{},
 	}))
 	wantCode(t, "間引かれた head から extension_data を継承する CommitRevision()", err, connect.CodeFailedPrecondition)
 	wantNoCall()
@@ -392,6 +393,7 @@ func TestExtensionItem_ValidatesThroughAPI(t *testing.T) {
 		ItemId: id, ExpectedHead: head,
 		Content:    &apiv1alpha1.RevisionContent{Name: "renamed"},
 		UpdateMask: mask("name", "extension_data"),
+		Links:      &apiv1alpha1.LinkList{},
 	})
 	wantCall(id, "")
 	if content := cleared.GetContent(); content.GetName() != "renamed" || len(content.GetExtensionData()) != 0 {

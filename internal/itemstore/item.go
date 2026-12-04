@@ -108,15 +108,15 @@ type NewItem struct {
 //
 // blob があれば, 保存先が対応する範囲で先にその名前を永続化する. item と revision は, その後, 1つのトランザクションで記録する. 逆の順にすると, 記録した後にクラッシュした場合に, 存在しない blob を指す revision が残る. この順なら, 途中でクラッシュしても孤立した blob が残るだけで, 後の GC で回収できる.
 func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
-	links, err := validateLinks(n.Links, n.LinkTypes)
+	itemID, err := NewID()
+	if err != nil {
+		return Item{}, err
+	}
+	links, err := validateLinks(n.Links, n.LinkTypes, itemID)
 	if err != nil {
 		return Item{}, err
 	}
 	content, err := s.prepareNewItem(ctx, n, true, true)
-	if err != nil {
-		return Item{}, err
-	}
-	itemID, err := NewID()
 	if err != nil {
 		return Item{}, err
 	}
@@ -141,7 +141,7 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 	if err := insertRevision(ctx, tx, revID, itemID, content); err != nil {
 		return Item{}, err
 	}
-	if err := insertLinks(ctx, tx, revID, links); err != nil {
+	if err := insertLinks(ctx, tx, revID, ID{}, links); err != nil {
 		return Item{}, err
 	}
 	// 外部キーの検査はここで行われるので, このエラーを無視すると, 書き込みに成功したと誤認したまま何も保存されない.
@@ -151,7 +151,7 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 	return Item{ID: itemID, Kind: n.Kind, Extension: n.Extension, Head: revID}, nil
 }
 
-// ValidateCreateItem は, CreateItem の入力を検証し, 最初の revision の中身を返す. リンクは受け取らない (API はまだ親以外のリンクを渡さない. #42). hasBlob が false なら blob の検証を省略する. KindExtension の item は blob を持たないので, hasBlob によらず blob を検証しない.
+// ValidateCreateItem は, CreateItem の入力を検証し, 最初の revision の中身を返す. ここではリンクを検証しない. hasBlob が false なら blob の検証を省略する. KindExtension の item は blob を持たないので, hasBlob によらず blob を検証しない.
 func (s *Store) ValidateCreateItem(ctx context.Context, kind Kind, extension string, content Content, hasBlob bool) (Content, error) {
 	return s.prepareNewItem(ctx, NewItem{Kind: kind, Extension: extension, Content: content}, hasBlob, false)
 }

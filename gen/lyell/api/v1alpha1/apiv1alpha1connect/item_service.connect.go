@@ -48,7 +48,7 @@ const (
 
 // ItemServiceClient is a client for the lyell.api.v1alpha1.ItemService service.
 type ItemServiceClient interface {
-	// CreateItem は, asset または拡張機能の item を最初の revision と共に作成する.
+	// CreateItem は, asset または拡張機能の item を最初の revision と共に作成する. 最初の revision にも親以外のリンクを指定できる.
 	// blob_sha256 を指定した際に blob が存在しなければ, FAILED_PRECONDITION を返す.
 	// 拡張機能の item では blob_sha256 を指定できない. 拡張機能が未登録なら FAILED_PRECONDITION を, データを拒否した場合は INVALID_ARGUMENT を返す.
 	CreateItem(context.Context, *connect.Request[v1alpha1.CreateItemRequest]) (*connect.Response[v1alpha1.CreateItemResponse], error)
@@ -56,10 +56,10 @@ type ItemServiceClient interface {
 	GetItem(context.Context, *connect.Request[v1alpha1.GetItemRequest]) (*connect.Response[v1alpha1.GetItemResponse], error)
 	// ListItems は, item を, head の revision と共にページ単位で返す. 絞り込み (filter, AIP-160), 並び順 (order_by, AIP-132), 続きの取得 (page_token, AIP-158) は Google の API 設計指針に従う.
 	ListItems(context.Context, *connect.Request[v1alpha1.ListItemsRequest]) (*connect.Response[v1alpha1.ListItemsResponse], error)
-	// GetRevision は, revision を, 親の一覧と共に返す. 存在しなければ NOT_FOUND を返す.
+	// GetRevision は, revision を, 親とリンクの一覧と共に返す. 存在しなければ NOT_FOUND を返す.
 	GetRevision(context.Context, *connect.Request[v1alpha1.GetRevisionRequest]) (*connect.Response[v1alpha1.GetRevisionResponse], error)
 	// CommitRevision は, item に revision を追加し, item の head をその revision へ進める. fast-forward のみを受け付ける.
-	// 統合でない (親が1つの) revision の引き継ぎ後の content が, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
+	// 統合でない (親が1つの) revision の引き継ぎ後の content と親以外のリンクが, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
 	// head が expected_head から変更されていたら, 何も記録せずに ABORTED を返し, 詳細情報に HeadMoved を付与する.
 	// blob が存在しなければ, FAILED_PRECONDITION を返す. 引き継ぎ元となる expected_head の revision が間引かれていても, FAILED_PRECONDITION を返す.
 	// 拡張機能の item では blob_sha256 を指定できない. extension_data が変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
@@ -149,7 +149,7 @@ func (c *itemServiceClient) CommitRevision(ctx context.Context, req *connect.Req
 
 // ItemServiceHandler is an implementation of the lyell.api.v1alpha1.ItemService service.
 type ItemServiceHandler interface {
-	// CreateItem は, asset または拡張機能の item を最初の revision と共に作成する.
+	// CreateItem は, asset または拡張機能の item を最初の revision と共に作成する. 最初の revision にも親以外のリンクを指定できる.
 	// blob_sha256 を指定した際に blob が存在しなければ, FAILED_PRECONDITION を返す.
 	// 拡張機能の item では blob_sha256 を指定できない. 拡張機能が未登録なら FAILED_PRECONDITION を, データを拒否した場合は INVALID_ARGUMENT を返す.
 	CreateItem(context.Context, *connect.Request[v1alpha1.CreateItemRequest]) (*connect.Response[v1alpha1.CreateItemResponse], error)
@@ -157,10 +157,10 @@ type ItemServiceHandler interface {
 	GetItem(context.Context, *connect.Request[v1alpha1.GetItemRequest]) (*connect.Response[v1alpha1.GetItemResponse], error)
 	// ListItems は, item を, head の revision と共にページ単位で返す. 絞り込み (filter, AIP-160), 並び順 (order_by, AIP-132), 続きの取得 (page_token, AIP-158) は Google の API 設計指針に従う.
 	ListItems(context.Context, *connect.Request[v1alpha1.ListItemsRequest]) (*connect.Response[v1alpha1.ListItemsResponse], error)
-	// GetRevision は, revision を, 親の一覧と共に返す. 存在しなければ NOT_FOUND を返す.
+	// GetRevision は, revision を, 親とリンクの一覧と共に返す. 存在しなければ NOT_FOUND を返す.
 	GetRevision(context.Context, *connect.Request[v1alpha1.GetRevisionRequest]) (*connect.Response[v1alpha1.GetRevisionResponse], error)
 	// CommitRevision は, item に revision を追加し, item の head をその revision へ進める. fast-forward のみを受け付ける.
-	// 統合でない (親が1つの) revision の引き継ぎ後の content が, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
+	// 統合でない (親が1つの) revision の引き継ぎ後の content と親以外のリンクが, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
 	// head が expected_head から変更されていたら, 何も記録せずに ABORTED を返し, 詳細情報に HeadMoved を付与する.
 	// blob が存在しなければ, FAILED_PRECONDITION を返す. 引き継ぎ元となる expected_head の revision が間引かれていても, FAILED_PRECONDITION を返す.
 	// 拡張機能の item では blob_sha256 を指定できない. extension_data が変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.

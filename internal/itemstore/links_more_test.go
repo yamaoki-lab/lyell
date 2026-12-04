@@ -154,7 +154,7 @@ func TestLinks_TypeNameLength(t *testing.T) {
 	for _, length := range []int{64, 65} {
 		t.Run(strconv.Itoa(length), func(t *testing.T) {
 			typ := LinkType{Name: strings.Repeat("a", length), Major: 1}
-			links := []Link{{Type: typ, Target: LinkTarget{Item: item.ID}}}
+			links := []Link{{Type: typ, Target: LinkTarget{Revision: item.Head}}}
 			defs := []LinkTypeDefinition{{LinkType: typ}}
 			var want error
 			if length == 65 {
@@ -252,7 +252,7 @@ func TestLinks_UnknownTypeNeedsDefinition(t *testing.T) {
 	}
 
 	// 検証だけでは定義を登録しない.
-	if _, err := s.ValidateCommitRevision(ctx, NewRevision{ItemID: item.ID, From: head, Content: testContent("a"), Links: []Link{{Type: thumb, Target: LinkTarget{Item: item.ID}}}, LinkTypes: []LinkTypeDefinition{def(0, 0, false, "u")}}); err != nil {
+	if _, err := s.ValidateCommitRevision(ctx, NewRevision{ItemID: item.ID, From: head, Content: testContent("a"), Links: []Link{{Type: thumb, Target: LinkTarget{Revision: item.Head}}}, LinkTypes: []LinkTypeDefinition{def(0, 0, false, "u")}}); err != nil {
 		t.Fatalf("定義付きの ValidateCommitRevision() error = %v, want nil", err)
 	}
 	if got := linkTypeRow(t, s, thumb); got != "" {

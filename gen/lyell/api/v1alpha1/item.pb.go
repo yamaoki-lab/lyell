@@ -163,7 +163,9 @@ type Revision struct {
 	// parents は, 1つ前の revision の ID. 最初の revision には存在しない. item の統合では, 別の item の revision も親になる. 現在は最大2つだが, 上限は今後引き上げる可能性があるため, 読み取る側は parents の数が2つ以下であることを前提としない.
 	Parents []string `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
 	// content は中身. 間引かれていれば存在しないが, 親は辿れる.
-	Content       *RevisionContent `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	Content *RevisionContent `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	// links は, この版が知っている型の親以外のリンク.
+	Links         *LinkList `protobuf:"bytes,5,opt,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -222,6 +224,13 @@ func (x *Revision) GetParents() []string {
 func (x *Revision) GetContent() *RevisionContent {
 	if x != nil {
 		return x.Content
+	}
+	return nil
+}
+
+func (x *Revision) GetLinks() *LinkList {
+	if x != nil {
+		return x.Links
 	}
 	return nil
 }
@@ -332,17 +341,18 @@ var File_lyell_api_v1alpha1_item_proto protoreflect.FileDescriptor
 
 const file_lyell_api_v1alpha1_item_proto_rawDesc = "" +
 	"\n" +
-	"\x1dlyell/api/v1alpha1/item.proto\x12\x12lyell.api.v1alpha1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"z\n" +
+	"\x1dlyell/api/v1alpha1/item.proto\x12\x12lyell.api.v1alpha1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/link.proto\"z\n" +
 	"\x04Item\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x120\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1c.lyell.api.v1alpha1.ItemKindR\x04kind\x12\x12\n" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1c\n" +
-	"\textension\x18\x04 \x01(\tR\textension\"\x8c\x01\n" +
+	"\textension\x18\x04 \x01(\tR\textension\"\xc0\x01\n" +
 	"\bRevision\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12\x18\n" +
 	"\aparents\x18\x03 \x03(\tR\aparents\x12=\n" +
-	"\acontent\x18\x04 \x01(\v2#.lyell.api.v1alpha1.RevisionContentR\acontent\"\xa7\x02\n" +
+	"\acontent\x18\x04 \x01(\v2#.lyell.api.v1alpha1.RevisionContentR\acontent\x122\n" +
+	"\x05links\x18\x05 \x01(\v2\x1c.lyell.api.v1alpha1.LinkListR\x05links\"\xa7\x02\n" +
 	"\x0fRevisionContent\x12A\n" +
 	"\vcreate_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\n" +
 	"createTime\x12%\n" +
@@ -379,17 +389,19 @@ var file_lyell_api_v1alpha1_item_proto_goTypes = []any{
 	(*Item)(nil),                  // 1: lyell.api.v1alpha1.Item
 	(*Revision)(nil),              // 2: lyell.api.v1alpha1.Revision
 	(*RevisionContent)(nil),       // 3: lyell.api.v1alpha1.RevisionContent
-	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
+	(*LinkList)(nil),              // 4: lyell.api.v1alpha1.LinkList
+	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
 var file_lyell_api_v1alpha1_item_proto_depIdxs = []int32{
 	0, // 0: lyell.api.v1alpha1.Item.kind:type_name -> lyell.api.v1alpha1.ItemKind
 	3, // 1: lyell.api.v1alpha1.Revision.content:type_name -> lyell.api.v1alpha1.RevisionContent
-	4, // 2: lyell.api.v1alpha1.RevisionContent.create_time:type_name -> google.protobuf.Timestamp
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 2: lyell.api.v1alpha1.Revision.links:type_name -> lyell.api.v1alpha1.LinkList
+	5, // 3: lyell.api.v1alpha1.RevisionContent.create_time:type_name -> google.protobuf.Timestamp
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_lyell_api_v1alpha1_item_proto_init() }
@@ -397,6 +409,7 @@ func file_lyell_api_v1alpha1_item_proto_init() {
 	if File_lyell_api_v1alpha1_item_proto != nil {
 		return
 	}
+	file_lyell_api_v1alpha1_link_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

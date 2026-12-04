@@ -32,6 +32,10 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 	if err != nil {
 		return nil, invalidArgument("kind", err)
 	}
+	links, err := parseLinks(req.Msg.GetLinks(), itemstore.ID{})
+	if err != nil {
+		return nil, err
+	}
 	extensionName := req.Msg.GetExtension()
 	sha := req.Msg.GetContent().GetBlobSha256()
 	hasBlob := sha != ""
@@ -74,7 +78,7 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 		}
 	}
 	if kind == itemstore.KindExtension {
-		if err := s.validateExtension(ctx, extensionName, itemstore.Revision{Content: &content}); err != nil {
+		if err := s.validateExtension(ctx, extensionName, itemstore.Revision{Content: &content, Links: links}); err != nil {
 			return nil, err
 		}
 	}
@@ -83,11 +87,13 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 		item.Id, item.Head = "", ""
 		preview := contentToProto(&content)
 		preview.CreateTime = nil
+		revision := &apiv1alpha1.Revision{Content: preview}
+		addProtoLinks(revision, links)
 		return connect.NewResponse(&apiv1alpha1.CreateItemResponse{
-			Item: item, Revision: &apiv1alpha1.Revision{Content: preview},
+			Item: item, Revision: revision,
 		}), nil
 	}
-	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Extension: extensionName, Content: content})
+	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Extension: extensionName, Content: content, Links: links})
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
@@ -131,6 +137,11 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, invalidArgument("expected_head", err)
 	}
+	links, err := parseLinks(req.Msg.GetLinks(), itemID)
+	if err != nil {
+		return nil, err
+	}
+	inheritLinks := req.Msg.GetLinks() == nil
 	var parents []itemstore.ID
 	for i, p := range req.Msg.GetParents() {
 		id, err := parseID(p)
@@ -174,9 +185,8 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 			return nil, err
 		}
 	}
-	// 新しい body は expected_head の body から作り, マージでなければ中身が変わったかどうかも expected_head の中身と比べるため, 引き継ぐフィールドが無い場合も読み取る.
-	merge := len(parents) > 1
-	head, err := s.expectedHeadContent(ctx, itemID, from, inheritBlob || inheritName || inheritData)
+	// 新しい body で未知のフィールドを保持するため, 明示的に引き継ぐフィールドが無くても読み取る.
+	head, err := s.expectedHeadContent(ctx, itemID, from, inheritBlob || inheritName || inheritData || inheritLinks)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +212,9 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
-	input := itemstore.NewRevision{ItemID: itemID, From: from, Parents: parents, Content: newContent(ctx, sum, body)}
-	// 間引かれていて比べられなければ, 変わったものとして記録する.
-	if !merge && head != nil && sameInput(contentToProto(head), contentToProto(&input.Content)) {
-		return nil, invalidArgument("content", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED, errors.New("expected_head の revision と中身が同じです. 統合でなければ, 変更のない revision は記録できません")))
+	input := itemstore.NewRevision{
+		ItemID: itemID, From: from, Parents: parents, Content: newContent(ctx, sum, body),
+		Links: links, InheritLinks: inheritLinks, PreserveUnknownLinks: true,
 	}
 	checkExtension := isExtension && (head == nil || !bytes.Equal(previousData, data))
 	var checked itemstore.Revision
@@ -238,7 +247,7 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	return connect.NewResponse(&apiv1alpha1.CommitRevisionResponse{Revision: revisionToProto(rev)}), nil
 }
 
-// expectedHeadContent は, CommitRevision で変更しないフィールドの引き継ぎ元, および変更の有無の比較対象として, expected_head の revision の中身を返す. required が false の場合, 間引かれていれば nil を返す.
+// expectedHeadContent は, CommitRevision で変更しないフィールドの引き継ぎ元として, expected_head の revision の中身を返す. required が false の場合, 間引かれていれば nil を返す.
 // required が true で, 間引かれていて引き継げない時, head が expected_head のままなら FAILED_PRECONDITION を返し, head が動いていれば早送りでない時と同じ ABORTED を返す. 間引かれるのは古い revision であることが多く, 古い expected_head を送った呼び出し側は, 現在の head を知って revision を作り直す必要があるため.
 func (s *itemService) expectedHeadContent(ctx context.Context, itemID, from itemstore.ID, required bool) (*itemstore.Content, error) {
 	rev, err := s.items.Revision(ctx, from)
@@ -280,6 +289,10 @@ func (s *itemService) connectError(ctx context.Context, err error) error {
 			ce.AddDetail(d)
 		}
 		return ce
+	case errors.Is(err, itemstore.ErrUnchanged):
+		return invalidArgument("content", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED, err))
+	case errors.Is(err, itemstore.ErrLinksUnavailable):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, itemstore.ErrInvalid):
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, itemstore.ErrNotFound):
@@ -423,7 +436,9 @@ func revisionToProto(rev itemstore.Revision) *apiv1alpha1.Revision {
 		parents[i] = p.String()
 	}
 	// 間引かれた revision は content を持たない.
-	return &apiv1alpha1.Revision{Id: rev.ID.String(), ItemId: rev.ItemID.String(), Parents: parents, Content: contentToProto(rev.Content)}
+	result := &apiv1alpha1.Revision{Id: rev.ID.String(), ItemId: rev.ItemID.String(), Parents: parents, Content: contentToProto(rev.Content)}
+	addProtoLinks(result, rev.Links)
+	return result
 }
 
 // contentToProto は, revision の中身を API のメッセージにする. 間引かれていて c が nil なら nil を返す.
