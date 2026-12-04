@@ -43,10 +43,11 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod # yamaoki-lint:ignore
-          # 生成の道具は別のモジュール (tools/go.mod) にあるので, その go.sum もキャッシュの鍵に入れる.
+          # コード生成ツール (tools/go.mod) と golangci-lint (tools/golangci-lint/go.mod) は別のモジュールにあるので, それらの go.sum もキャッシュキーに入れる.
           cache-dependency-path: |
             go.sum
             tools/go.sum
+            tools/golangci-lint/go.sum
       - name: gofmt
         if: matrix.os == 'ubuntu-26.04'
         run: |
@@ -90,20 +91,26 @@ jobs:
       - name: go vet (android/arm64)
         if: matrix.os == 'ubuntu-26.04'
         run: GOOS=android GOARCH=arm64 go vet ./...
-      # golangci-lint は新しいリリースで検査が増え, 関係の無い PR が落ちうるので, バージョンを固定する. 上げる時は, 増えた指摘を直す PR と一緒にする.
-      # OS ごとのファイル (sync_dir_windows.go 等) も点検するため, Linux と Windows を対象に2回走らせる.
+      # golangci-lint は新しいリリースで検査が増え, 関係のない PR が落ちうるので, バージョンを tools/golangci-lint/go.mod で固定する. 上げるときは, 増えた指摘を直す PR と一緒にする.
+      # OS ごとのファイル (sync_dir_windows.go 等) も検査するため, Linux と Windows を対象に 2 回走らせる. 手元では scripts/check.sh が同じことをする.
+      # 解析キャッシュは Linux と Windows 向けで共有し, 両方の検査の後にまとめて保存する.
+      # 実行ごとに新しいキーを使い, 同じツール構成で直近に保存したキャッシュを復元する.
+      - name: golangci-lint cache
+        if: matrix.os == 'ubuntu-26.04'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'tools/golangci-lint/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'tools/golangci-lint/go.sum') }}-
+      # tools/golangci-lint/go.mod に固定したバージョンを手元と同じ Go でビルドする.
       - name: golangci-lint (linux)
         if: matrix.os == 'ubuntu-26.04'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0 # yamaoki-lint:ignore
+        run: go tool -modfile=tools/golangci-lint/go.mod golangci-lint run
       - name: golangci-lint (windows)
         if: matrix.os == 'ubuntu-26.04'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        env:
-          GOOS: windows
-        with:
-          version: v2.15.0 # yamaoki-lint:ignore
-          # キャッシュは1回目の分を保存する. 同じ鍵で2回保存しようとして警告が出ないようにする.
-          skip-save-cache: true
+        # 実行ファイルはホスト向けにビルドして, 解析時だけ GOOS を変える.
+        run: |
+          linter=$(go tool -modfile=tools/golangci-lint/go.mod -n golangci-lint)
+          GOOS=windows "$linter" run
       - run: go test ${{ matrix.race }} ./...
