@@ -164,8 +164,10 @@ type Revision struct {
 	Parents []string `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
 	// content は中身. 間引かれていれば存在しないが, 親は辿れる.
 	Content *RevisionContent `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
-	// links は, この版が知っている型の親以外のリンク.
-	Links         *LinkList `protobuf:"bytes,5,opt,name=links,proto3" json:"links,omitempty"`
+	// links は, このサーバが知っている型の親以外のリンク. そのまま CommitRevisionRequest.links に指定できる. 知らない型のリンクは unknown_links で返す.
+	Links *LinkList `protobuf:"bytes,5,opt,name=links,proto3" json:"links,omitempty"`
+	// unknown_links は, このサーバが知らない型のリンク. 型の名前, major 番号, リンク先の順に並べる. クライアントは作成も変更もできない.
+	UnknownLinks  []*UnknownLink `protobuf:"bytes,6,rep,name=unknown_links,json=unknownLinks,proto3" json:"unknown_links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -231,6 +233,13 @@ func (x *Revision) GetContent() *RevisionContent {
 func (x *Revision) GetLinks() *LinkList {
 	if x != nil {
 		return x.Links
+	}
+	return nil
+}
+
+func (x *Revision) GetUnknownLinks() []*UnknownLink {
+	if x != nil {
+		return x.UnknownLinks
 	}
 	return nil
 }
@@ -346,13 +355,14 @@ const file_lyell_api_v1alpha1_item_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x120\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1c.lyell.api.v1alpha1.ItemKindR\x04kind\x12\x12\n" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1c\n" +
-	"\textension\x18\x04 \x01(\tR\textension\"\xc0\x01\n" +
+	"\textension\x18\x04 \x01(\tR\textension\"\x8c\x02\n" +
 	"\bRevision\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12\x18\n" +
 	"\aparents\x18\x03 \x03(\tR\aparents\x12=\n" +
 	"\acontent\x18\x04 \x01(\v2#.lyell.api.v1alpha1.RevisionContentR\acontent\x122\n" +
-	"\x05links\x18\x05 \x01(\v2\x1c.lyell.api.v1alpha1.LinkListR\x05links\"\xa7\x02\n" +
+	"\x05links\x18\x05 \x01(\v2\x1c.lyell.api.v1alpha1.LinkListR\x05links\x12J\n" +
+	"\runknown_links\x18\x06 \x03(\v2\x1f.lyell.api.v1alpha1.UnknownLinkB\x04\xe2A\x01\x03R\funknownLinks\"\xa7\x02\n" +
 	"\x0fRevisionContent\x12A\n" +
 	"\vcreate_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\n" +
 	"createTime\x12%\n" +
@@ -390,18 +400,20 @@ var file_lyell_api_v1alpha1_item_proto_goTypes = []any{
 	(*Revision)(nil),              // 2: lyell.api.v1alpha1.Revision
 	(*RevisionContent)(nil),       // 3: lyell.api.v1alpha1.RevisionContent
 	(*LinkList)(nil),              // 4: lyell.api.v1alpha1.LinkList
-	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
+	(*UnknownLink)(nil),           // 5: lyell.api.v1alpha1.UnknownLink
+	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_lyell_api_v1alpha1_item_proto_depIdxs = []int32{
 	0, // 0: lyell.api.v1alpha1.Item.kind:type_name -> lyell.api.v1alpha1.ItemKind
 	3, // 1: lyell.api.v1alpha1.Revision.content:type_name -> lyell.api.v1alpha1.RevisionContent
 	4, // 2: lyell.api.v1alpha1.Revision.links:type_name -> lyell.api.v1alpha1.LinkList
-	5, // 3: lyell.api.v1alpha1.RevisionContent.create_time:type_name -> google.protobuf.Timestamp
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	5, // 3: lyell.api.v1alpha1.Revision.unknown_links:type_name -> lyell.api.v1alpha1.UnknownLink
+	6, // 4: lyell.api.v1alpha1.RevisionContent.create_time:type_name -> google.protobuf.Timestamp
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_lyell_api_v1alpha1_item_proto_init() }

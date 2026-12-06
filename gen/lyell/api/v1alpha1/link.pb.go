@@ -220,6 +220,70 @@ func (x *Link) GetTarget() *LinkTarget {
 	return nil
 }
 
+// UnknownLink は, このサーバが知らない型の, revision からのリンク. 新しい版の Lyell が記録したリンクが, 他のマシンから届いた時等に存在する.
+type UnknownLink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// type_name は, 型の名前.
+	TypeName string `protobuf:"bytes,1,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	// type_major は, 型の major 番号. 名前が同じでも, major 番号が異なれば別の型である.
+	TypeMajor int64 `protobuf:"varint,2,opt,name=type_major,json=typeMajor,proto3" json:"type_major,omitempty"`
+	// target は, リンク先.
+	Target        *LinkTarget `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnknownLink) Reset() {
+	*x = UnknownLink{}
+	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnknownLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnknownLink) ProtoMessage() {}
+
+func (x *UnknownLink) ProtoReflect() protoreflect.Message {
+	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnknownLink.ProtoReflect.Descriptor instead.
+func (*UnknownLink) Descriptor() ([]byte, []int) {
+	return file_lyell_api_v1alpha1_link_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *UnknownLink) GetTypeName() string {
+	if x != nil {
+		return x.TypeName
+	}
+	return ""
+}
+
+func (x *UnknownLink) GetTypeMajor() int64 {
+	if x != nil {
+		return x.TypeMajor
+	}
+	return 0
+}
+
+func (x *UnknownLink) GetTarget() *LinkTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
 // LinkList は, 空のリンク一覧と未指定を区別するためのメッセージ.
 type LinkList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -231,7 +295,7 @@ type LinkList struct {
 
 func (x *LinkList) Reset() {
 	*x = LinkList{}
-	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[2]
+	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -243,7 +307,7 @@ func (x *LinkList) String() string {
 func (*LinkList) ProtoMessage() {}
 
 func (x *LinkList) ProtoReflect() protoreflect.Message {
-	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[2]
+	mi := &file_lyell_api_v1alpha1_link_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -256,7 +320,7 @@ func (x *LinkList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkList.ProtoReflect.Descriptor instead.
 func (*LinkList) Descriptor() ([]byte, []int) {
-	return file_lyell_api_v1alpha1_link_proto_rawDescGZIP(), []int{2}
+	return file_lyell_api_v1alpha1_link_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *LinkList) GetLinks() []*Link {
@@ -279,7 +343,12 @@ const file_lyell_api_v1alpha1_link_proto_rawDesc = "" +
 	"\x02id\"p\n" +
 	"\x04Link\x120\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x1c.lyell.api.v1alpha1.LinkTypeR\x04type\x126\n" +
-	"\x06target\x18\x02 \x01(\v2\x1e.lyell.api.v1alpha1.LinkTargetR\x06target\":\n" +
+	"\x06target\x18\x02 \x01(\v2\x1e.lyell.api.v1alpha1.LinkTargetR\x06target\"\x81\x01\n" +
+	"\vUnknownLink\x12\x1b\n" +
+	"\ttype_name\x18\x01 \x01(\tR\btypeName\x12\x1d\n" +
+	"\n" +
+	"type_major\x18\x02 \x01(\x03R\ttypeMajor\x126\n" +
+	"\x06target\x18\x03 \x01(\v2\x1e.lyell.api.v1alpha1.LinkTargetR\x06target\":\n" +
 	"\bLinkList\x12.\n" +
 	"\x05links\x18\x01 \x03(\v2\x18.lyell.api.v1alpha1.LinkR\x05links*s\n" +
 	"\bLinkType\x12\x19\n" +
@@ -301,22 +370,24 @@ func file_lyell_api_v1alpha1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_lyell_api_v1alpha1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_lyell_api_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_lyell_api_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_lyell_api_v1alpha1_link_proto_goTypes = []any{
-	(LinkType)(0),      // 0: lyell.api.v1alpha1.LinkType
-	(*LinkTarget)(nil), // 1: lyell.api.v1alpha1.LinkTarget
-	(*Link)(nil),       // 2: lyell.api.v1alpha1.Link
-	(*LinkList)(nil),   // 3: lyell.api.v1alpha1.LinkList
+	(LinkType)(0),       // 0: lyell.api.v1alpha1.LinkType
+	(*LinkTarget)(nil),  // 1: lyell.api.v1alpha1.LinkTarget
+	(*Link)(nil),        // 2: lyell.api.v1alpha1.Link
+	(*UnknownLink)(nil), // 3: lyell.api.v1alpha1.UnknownLink
+	(*LinkList)(nil),    // 4: lyell.api.v1alpha1.LinkList
 }
 var file_lyell_api_v1alpha1_link_proto_depIdxs = []int32{
 	0, // 0: lyell.api.v1alpha1.Link.type:type_name -> lyell.api.v1alpha1.LinkType
 	1, // 1: lyell.api.v1alpha1.Link.target:type_name -> lyell.api.v1alpha1.LinkTarget
-	2, // 2: lyell.api.v1alpha1.LinkList.links:type_name -> lyell.api.v1alpha1.Link
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	1, // 2: lyell.api.v1alpha1.UnknownLink.target:type_name -> lyell.api.v1alpha1.LinkTarget
+	2, // 3: lyell.api.v1alpha1.LinkList.links:type_name -> lyell.api.v1alpha1.Link
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_lyell_api_v1alpha1_link_proto_init() }
@@ -334,7 +405,7 @@ func file_lyell_api_v1alpha1_link_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lyell_api_v1alpha1_link_proto_rawDesc), len(file_lyell_api_v1alpha1_link_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

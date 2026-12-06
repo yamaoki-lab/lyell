@@ -35,6 +35,16 @@ message Link {
   LinkTarget target = 2;
 }
 
+// UnknownLink は, このサーバが知らない型の, revision からのリンク. 新しい版の Lyell が記録したリンクが, 他のマシンから届いた時等に存在する.
+message UnknownLink {
+  // type_name は, 型の名前.
+  string type_name = 1;
+  // type_major は, 型の major 番号. 名前が同じでも, major 番号が異なれば別の型である.
+  int64 type_major = 2;
+  // target は, リンク先.
+  LinkTarget target = 3;
+}
+
 // LinkList は, 空のリンク一覧と未指定を区別するためのメッセージ.
 message LinkList {
   // links は, 親以外のリンクの一覧.
