@@ -77,14 +77,19 @@ const maxMessageBytes = 1 << 20
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(&itemService{items: s.items, log: s.log, extensions: s.extensions}, connect.WithReadMaxBytes(maxMessageBytes)))
+	service := &itemService{items: s.items, log: s.log, extensions: s.extensions}
+	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.
 	mux.HandleFunc("GET "+blobPath, b.get)
 	mux.HandleFunc("PUT "+blobPath, b.put)
+	c := &contentHandler{service: service, blobs: b, errors: connect.NewErrorWriter()}
+	mux.HandleFunc("GET "+revisionsPath+"{id}/content", c.revision)
+	mux.HandleFunc("GET "+itemsPath+"{id}/content", c.item)
 }
 
 // Close は, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
+// 拡張機能のストリームは終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, 開いているストリームを閉じる.
 func (s *Server) Close() error {
 	return s.items.Close()
 }
