@@ -48,6 +48,7 @@ type OpenHandle interface {
 	// RecordHandle の Record で読んだ記録の revision は, 対象範囲に入る.
 	RecordHandle
 	JobHandle
+	FileHandle
 	// SetRecord は, キー key の記録を, この拡張機能が作った item の revision を指すように書き, 使用中の印を付ける. 既にあれば置き換える.
 	SetRecord(ctx context.Context, key []byte, revisionID string) error
 	// WriteBlob は, data を最後まで読んで blob として保存し, CreateItem の blob_sha256 に渡す SHA-256 と, バイト数を返す. data の読み取りがエラーになれば, 何も保存しない.

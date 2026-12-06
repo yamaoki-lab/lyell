@@ -128,10 +128,11 @@ func (h *handle) load(ctx context.Context, id itemstore.ID) (*apiv1alpha1.Revisi
 	return revisionToProto(rev), nil
 }
 
-func (h *handle) OpenBlob(ctx context.Context, revisionID string) (io.ReadCloser, error) {
+// readBlob は, 読んだ revision の blob の SHA-256 を返す.
+func (h *handle) readBlob(revisionID string) (blobstore.Sum, error) {
 	id, err := parseID(revisionID)
 	if err != nil {
-		return nil, err
+		return blobstore.Sum{}, err
 	}
 	h.mu.Lock()
 	sum, read := h.read[id]
@@ -139,15 +140,23 @@ func (h *handle) OpenBlob(ctx context.Context, revisionID string) (io.ReadCloser
 	h.mu.Unlock()
 	switch {
 	case closed:
-		return nil, extension.ErrHandleClosed
+		return blobstore.Sum{}, extension.ErrHandleClosed
 	case !read:
-		return nil, extension.ErrOutOfScope
+		return blobstore.Sum{}, extension.ErrOutOfScope
 	case sum == nil:
-		return nil, fmt.Errorf("revision %s は間引かれています: %w", id, extension.ErrNotOnMachine)
+		return blobstore.Sum{}, fmt.Errorf("revision %s は間引かれています: %w", id, extension.ErrNotOnMachine)
 	case *sum == blobstore.Sum{}:
-		return nil, extension.ErrNoBlob
+		return blobstore.Sum{}, extension.ErrNoBlob
 	}
-	f, err := h.blobs.Open(ctx, *sum)
+	return *sum, nil
+}
+
+func (h *handle) OpenBlob(ctx context.Context, revisionID string) (io.ReadCloser, error) {
+	sum, err := h.readBlob(revisionID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := h.blobs.Open(ctx, sum)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("blob %s: %w", sum, extension.ErrNotOnMachine)
 	}
