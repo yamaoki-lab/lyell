@@ -23,6 +23,8 @@ type Backend interface {
 	//
 	// opts は, Store が先に CheckPutOptions で検証してから渡す.
 	Put(ctx context.Context, sum Sum, data io.Reader, opts ...PutOption) (created bool, err error)
+	// Write は, 名前がまだ分からない blob を書き込む. data を最後 (io.EOF) まで読んでから name を呼び, 返った sum の blob として確定する. それ以外は Put と同じ決まりに従う.
+	Write(ctx context.Context, data io.Reader, name func() Sum, opts ...PutOption) error
 	// CheckPutOptions は, 書き込まずにオプションだけを検証する. サポートしないオプションがあれば *UnsupportedOptionError を返す. 未知の種類は, 必須 (Required が true) なら拒否し, 任意なら無視する.
 	CheckPutOptions(opts ...PutOption) error
 	// Open は, sum の blob を読み取る ReadCloser を返す.
@@ -78,6 +80,18 @@ func (s *Store) Put(ctx context.Context, sum Sum, data io.Reader, opts ...PutOpt
 	return s.backend.Put(ctx, sum, v, opts...)
 }
 
+// Write は, SHA-256 が事前に分からない data を書き込み, その SHA-256 とバイト数を返す. 同じ中身の blob が既にあれば, それを残す. data の読み取りがエラーになれば, 何も保存しない. opts は Put と同じく先に検証する.
+func (s *Store) Write(ctx context.Context, data io.Reader, opts ...PutOption) (sum Sum, size int64, err error) {
+	if err := s.backend.CheckPutOptions(opts...); err != nil {
+		return Sum{}, 0, err
+	}
+	r := &hashingReader{r: data, h: sha256.New()}
+	if err := s.backend.Write(ctx, r, r.sum, opts...); err != nil {
+		return Sum{}, 0, err
+	}
+	return r.sum(), r.size, nil
+}
+
 // CheckPutOptions は, 書き込まずにオプションだけを検証する. 設定を読み込んだ時や画面から値を受け取った時に呼べば, 最初の書き込みより前に誤りを検出できる.
 func (s *Store) CheckPutOptions(opts ...PutOption) error {
 	return s.backend.CheckPutOptions(opts...)
@@ -128,4 +142,22 @@ func (v *verifyingReader) Read(p []byte) (int, error) {
 		}
 	}
 	return n, err
+}
+
+// hashingReader は, 読み取った中身の SHA-256 とバイト数を計算しながら r を読む.
+type hashingReader struct {
+	r    io.Reader
+	h    hash.Hash
+	size int64
+}
+
+func (h *hashingReader) Read(p []byte) (int, error) {
+	n, err := h.r.Read(p)
+	h.h.Write(p[:n])
+	h.size += int64(n)
+	return n, err
+}
+
+func (h *hashingReader) sum() Sum {
+	return Sum(h.h.Sum(nil))
 }

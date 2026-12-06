@@ -31,11 +31,21 @@ func NewLocalStore(root string) *LocalStore {
 //
 // LocalStore は保存先が1つであり, 書き込みのオプションを一切サポートしないため, opts は使用しない.
 func (s *LocalStore) Put(ctx context.Context, sum Sum, data io.Reader, _ ...PutOption) (created bool, err error) {
-	finalPath := s.path(sum)
-	if err := mkdirAllDurable(filepath.Dir(finalPath)); err != nil {
+	return s.write(ctx, data, func() Sum { return sum })
+}
+
+// Write は, 名前が決まる前から書き込むことを除き, Put と同じ.
+func (s *LocalStore) Write(ctx context.Context, data io.Reader, name func() Sum, _ ...PutOption) error {
+	_, err := s.write(ctx, data, name)
+	return err
+}
+
+// write は, Put と Write の本体. data を最後まで読んでから name を呼び, その名前の場所に置く.
+func (s *LocalStore) write(ctx context.Context, data io.Reader, name func() Sum) (created bool, err error) {
+	// 一時ディレクトリより先に, 保存先そのものを永続化する形で作成する.
+	if err := mkdirAllDurable(s.root); err != nil {
 		return false, err
 	}
-
 	stagingDir := filepath.Join(s.root, ".tmp")
 	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
 		return false, err
@@ -65,6 +75,11 @@ func (s *LocalStore) Put(ctx context.Context, sum Sum, data io.Reader, _ ...PutO
 		return false, err
 	}
 
+	sum := name()
+	finalPath := s.path(sum)
+	if err := mkdirAllDurable(filepath.Dir(finalPath)); err != nil {
+		return false, err
+	}
 	created, err = s.placeTemp(ctx, sum, tmpPath, finalPath)
 	if err != nil {
 		return false, err
