@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,10 +187,11 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 		}
 	}
 	// 新しい body で未知のフィールドを保持するため, 明示的に引き継ぐフィールドが無くても読み取る.
-	head, err := s.expectedHeadContent(ctx, itemID, from, inheritBlob || inheritName || inheritData || inheritLinks)
+	expected, err := s.expectedHeadRevision(ctx, itemID, from, inheritBlob || inheritName || inheritData || inheritLinks)
 	if err != nil {
 		return nil, err
 	}
+	head := expected.Content
 	// 間引かれていれば, 前の body は残っていないので, 空の body から作る.
 	var prev []byte
 	if head != nil {
@@ -218,11 +220,13 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	}
 	checkExtension := isExtension && (head == nil || !bytes.Equal(previousData, data))
 	var checked itemstore.Revision
-	if req.Msg.GetValidateOnly() || checkExtension {
+	if req.Msg.GetValidateOnly() || checkExtension || (isExtension && !inheritLinks) {
 		checked, err = s.items.ValidateCommitRevision(ctx, input)
 		if err != nil {
 			return nil, s.connectError(ctx, err)
 		}
+		// 拡張機能はデータとリンクを合わせて検査するので, リンクだけが変わる時も検査する.
+		checkExtension = checkExtension || isExtension && !slices.Equal(checked.Links, expected.Links)
 	}
 	// ValidateCommitRevision が読み取りトランザクションを閉じた後に, 拡張機能を呼ぶ.
 	// 通常のコミットはその後に書き込み接続を取り, head と親を再検査する.
@@ -247,24 +251,24 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	return connect.NewResponse(&apiv1alpha1.CommitRevisionResponse{Revision: revisionToProto(rev)}), nil
 }
 
-// expectedHeadContent は, CommitRevision で変更しないフィールドの引き継ぎ元として, expected_head の revision の中身を返す. required が false の場合, 間引かれていれば nil を返す.
+// expectedHeadRevision は, CommitRevision で変更しないフィールドの引き継ぎ元として, expected_head の revision を返す. required が false の場合, 間引かれていれば Content が nil の revision を返す.
 // required が true で, 間引かれていて引き継げない時, head が expected_head のままなら FAILED_PRECONDITION を返し, head が動いていれば早送りでない時と同じ ABORTED を返す. 間引かれるのは古い revision であることが多く, 古い expected_head を送った呼び出し側は, 現在の head を知って revision を作り直す必要があるため.
-func (s *itemService) expectedHeadContent(ctx context.Context, itemID, from itemstore.ID, required bool) (*itemstore.Content, error) {
+func (s *itemService) expectedHeadRevision(ctx context.Context, itemID, from itemstore.ID, required bool) (itemstore.Revision, error) {
 	rev, err := s.items.Revision(ctx, from)
 	if err != nil {
-		return nil, s.connectError(ctx, err)
+		return itemstore.Revision{}, s.connectError(ctx, err)
 	}
 	if rev.Content != nil || !required {
-		return rev.Content, nil
+		return rev, nil
 	}
 	item, err := s.items.Item(ctx, itemID)
 	if err != nil {
-		return nil, s.connectError(ctx, err)
+		return itemstore.Revision{}, s.connectError(ctx, err)
 	}
 	if item.Head != from {
-		return nil, s.connectError(ctx, &itemstore.NotFastForwardError{ItemID: itemID, From: from, Head: item.Head})
+		return itemstore.Revision{}, s.connectError(ctx, &itemstore.NotFastForwardError{ItemID: itemID, From: from, Head: item.Head})
 	}
-	return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("expected_head の revision %s は間引かれているため, 変更しないフィールドを引き継げません", from))
+	return itemstore.Revision{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("expected_head の revision %s は間引かれているため, 変更しないフィールドを引き継げません", from))
 }
 
 // newContent は, API から記録する revision の中身を作成する. 時刻と author はサーバが決め, 呼び出し側には指定させない. 引数 body には, 前の revision の body (最初の revision では nil) を渡す. itemstore が列に写すフィールドを上書きし, この Lyell が知らないフィールドを含む他のフィールドは残すので, 新しい Lyell が書いた revision の上に古い Lyell がコミットしても, 新しいフィールドは失われない.
