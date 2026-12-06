@@ -14,6 +14,7 @@ import (
 type openHandle struct {
 	*handle
 	recordHandle
+	jobHandle
 	service *itemService
 	source  itemstore.ID // 開いている item
 }
@@ -23,11 +24,18 @@ func (s *itemService) newOpenHandle(extensionName string, rev itemstore.Revision
 	lease := s.newHandle(extensionName, rev)
 	h := &openHandle{
 		handle: lease, recordHandle: recordHandle{extension: extensionName, items: s.items, lease: lease},
-		service: s, source: rev.ItemID,
+		jobHandle: jobHandle{service: s, extension: extensionName, lease: lease},
+		service:   s, source: rev.ItemID,
 	}
 	// 出力は item にリンクするので, OwnItems で探せるようにする.
 	h.scope[itemstore.LinkTarget{Item: rev.ItemID}] = true
 	return h
+}
+
+// revisionInScope は, 対象範囲にある revision の ID を読み取る.
+func (h *handle) revisionInScope(id string) (itemstore.ID, error) {
+	target, err := h.target(&apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: id}})
+	return target.Revision, err
 }
 
 func (h *handle) checkOpen() error {
