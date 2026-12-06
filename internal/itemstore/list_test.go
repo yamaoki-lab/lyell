@@ -148,8 +148,13 @@ func TestListItems_HeadRelationsAcrossPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 降順の最初のページにだけ含まれる head にもリンクを持たせ, ページの向きを間違えると失敗するようにする.
+	lastLink := Link{Type: LinkRequired, Target: LinkTarget{Revision: items[0].Head}}
 	// 親の行だけが届いていて, 親の revision がこのマシンにない状態を作る.
 	if err := inTx(t, s, func(tx *sql.Tx) error {
+		if err := insertTestLink(tx, items[3].Head[:], items[0].Head[:], nil, LinkRequired.Name); err != nil {
+			return err
+		}
 		return insertTestLink(tx, next[:], missing[:], nil, LinkParent.Name)
 	}); err != nil {
 		t.Fatal(err)
@@ -157,7 +162,7 @@ func TestListItems_HeadRelationsAcrossPages(t *testing.T) {
 
 	heads := []ID{items[0].Head, merge, next, items[3].Head}
 	parents := [][]ID{nil, wantParents, {items[2].Head, missing}, nil}
-	links := [][]Link{nil, wantLinks, {otherLink}, nil}
+	links := [][]Link{nil, wantLinks, {otherLink}, {lastLink}}
 	want := make([]ItemEntry, len(items))
 	for i, item := range items {
 		head, err := s.Revision(ctx, heads[i])
@@ -200,6 +205,75 @@ func TestListItems_HeadRelationsAcrossPages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// wantHead は, Revision と ListItems の両方が, head の親とリンクを want のとおりに返すことを確かめる.
+func wantHead(t *testing.T, s *Store, head ID, parents []ID, links []Link) {
+	t.Helper()
+	rev, err := s.Revision(context.Background(), head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rev.Parents, parents) || !slices.Equal(rev.Links, links) {
+		t.Errorf("Revision() の親 = %v, リンク = %+v, want %v, %+v", rev.Parents, rev.Links, parents, links)
+	}
+	list, err := s.ListItems(context.Background(), ListOptions{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Entries, func(e ItemEntry) bool { return e.Head.ID == head })
+	if i == -1 {
+		t.Fatalf("ListItems() に head %s がありません", head)
+	}
+	if got := list.Entries[i].Head; !slices.Equal(got.Parents, parents) || !slices.Equal(got.Links, links) {
+		t.Errorf("ListItems() の親 = %v, リンク = %+v, want %v, %+v", got.Parents, got.Links, parents, links)
+	}
+}
+
+// 同じ item の親, 別の item の親, このマシンにない親の順に並び, 同じ順位の親は ID 順に並ぶ.
+func TestListItems_OrdersParents(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := context.Background()
+	items := createTestItems(t, s, 2)
+	item, foreign := items[0], items[1].Head
+	older := item.Head
+	newer, err := s.CommitRevision(ctx, NewRevision{ItemID: item.ID, From: older, Content: testContent("newer"), Data: strings.NewReader("newer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := s.CommitRevision(ctx, NewRevision{ItemID: item.ID, From: newer, Content: testContent("head"), Data: strings.NewReader("head")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// missing の ID は他のどの親よりも小さい. 行は, 期待する並びと異なる順に挿入する.
+	missing := ID(testID(1))
+	if err := inTx(t, s, func(tx *sql.Tx) error {
+		for _, parent := range []ID{missing, foreign, older} {
+			if err := insertTestLink(tx, head[:], parent[:], nil, LinkParent.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantHead(t, s, head, []ID{older, newer, foreign, missing}, nil)
+}
+
+// 名前が parent でも major が 1 でない型は, 親ではなくリンクとして返す.
+func TestListItems_ReturnsOtherParentMajorAsLink(t *testing.T) {
+	s, _ := openTestStore(t)
+	items := createTestItems(t, s, 2)
+	parentV2 := LinkType{Name: LinkParent.Name, Major: 2}
+	links := []Link{{Type: parentV2, Target: LinkTarget{Revision: items[1].Head}}}
+	head, err := s.CommitRevision(context.Background(), NewRevision{
+		ItemID: items[0].ID, From: items[0].Head, Content: testContent("head"), Data: strings.NewReader("head"),
+		Links: links, LinkTypes: []LinkTypeDefinition{{LinkType: parentV2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHead(t, s, head, []ID{items[0].Head}, links)
 }
 
 func TestListItems_FiltersByKind(t *testing.T) {
