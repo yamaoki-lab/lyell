@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package lyell.api.v1alpha1;
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1";
+
+// JobService は, 拡張機能と Lyell 自身のバックグラウンドのジョブを一覧にし, キャンセルする. ジョブは, Lyell が止まると失われる.
+service JobService {
+  // ListJobs は, ジョブを position の順にページ単位で返す. 終わったジョブも, 新しいものから一定の数まで含む.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // CancelJob は, ジョブを止めるよう求める. 実行中のジョブは, 終わるまで JOB_STATE_CANCELING のまま残る. 終わったジョブでは何もしない. 存在しなければ NOT_FOUND を返す.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+
+  // WatchJobs は, ジョブの変更を起きた順に送り続ける. 最初のレスポンスは relist で, それを受け取ってから ListJobs を呼べば, 変更を逃さない.
+  rpc WatchJobs(WatchJobsRequest) returns (stream WatchJobsResponse);
+}
+
+// Job は, バックグラウンドのジョブ.
+message Job {
+  // id は, ジョブの ID.
+  string id = 1;
+  // owner は, ジョブを投入した拡張機能の名前. Lyell 自身のジョブでは "." を含まない名前になる.
+  string owner = 2;
+  // text は, 画面に表示する短いテキスト. 実行中に変わることがある.
+  string text = 3;
+  // state は, ジョブの状態.
+  JobState state = 4;
+  // reason は, JOB_STATE_BLOCKED と JOB_STATE_FAILED の理由.
+  string reason = 5;
+  // progress は, 0 から 1 までの進捗.
+  double progress = 6;
+  // nice は, 急ぎの度合い. -20 から 19 までで, 値が小さいジョブから実行される. 10 以上のジョブは, 省電力モードの間は開始されない.
+  int32 nice = 7;
+  // cores は, ジョブが使うと見込まれるコア数.
+  int32 cores = 8;
+  // position は, 一覧の中の位置. 終わったジョブが投入し直されると, 同じ position の新しいジョブに置き換わる.
+  int64 position = 9;
+}
+
+// JobState は, ジョブの状態.
+enum JobState {
+  // JOB_STATE_UNSPECIFIED は, 状態が指定されていないこと. レスポンスには現れない.
+  JOB_STATE_UNSPECIFIED = 0;
+  // JOB_STATE_WAITING は, 順番を待っていること.
+  JOB_STATE_WAITING = 1;
+  // JOB_STATE_RUNNING は, 実行中であること.
+  JOB_STATE_RUNNING = 2;
+  // JOB_STATE_BLOCKED は, このマシンでは実行できないこと. 失敗ではなく, 原因が解消されれば待機中に戻りうる.
+  JOB_STATE_BLOCKED = 3;
+  // JOB_STATE_CANCELING は, 止めるよう求めたが, まだ終わっていないこと.
+  JOB_STATE_CANCELING = 4;
+  // JOB_STATE_DONE は, 完了したこと.
+  JOB_STATE_DONE = 5;
+  // JOB_STATE_FAILED は, 失敗したこと.
+  JOB_STATE_FAILED = 6;
+  // JOB_STATE_CANCELED は, キャンセルされて終わったこと.
+  JOB_STATE_CANCELED = 7;
+}
+
+// ListJobsRequest は, ListJobs のリクエスト.
+message ListJobsRequest {
+  // page_size は, 1 ページあたりに返す最大件数. 0 の場合は 128 件. 1024 を超える値は 1024 として扱う. 負の値は INVALID_ARGUMENT になる.
+  int32 page_size = 1;
+  // page_token は, 前のレスポンスの next_page_token. 空なら先頭から返す.
+  string page_token = 2;
+}
+
+// ListJobsResponse は, ListJobs のレスポンス.
+message ListJobsResponse {
+  // jobs は, このページのジョブ.
+  repeated Job jobs = 1;
+  // next_page_token は, 次ページを取得する際に page_token に渡す値. 空なら最後のページ.
+  string next_page_token = 2;
+}
+
+// CancelJobRequest は, CancelJob のリクエスト.
+message CancelJobRequest {
+  // id は, 止めるジョブの ID.
+  string id = 1;
+}
+
+// CancelJobResponse は, CancelJob のレスポンス.
+message CancelJobResponse {
+  // job は, 止めるよう求めた後のジョブ.
+  Job job = 1;
+}
+
+// WatchJobsRequest は, WatchJobs のリクエスト.
+message WatchJobsRequest {}
+
+// WatchJobsResponse は, 1 つの変更. 古くなった終わったジョブが一覧から外れることは, 伝えない.
+message WatchJobsResponse {
+  // change は, 変更の内容.
+  oneof change {
+    // job は, 追加されたか, 変わったジョブ.
+    Job job = 1;
+    // relist は, ListJobs で一覧を読み直す必要があること. 最初と, 受け取りが遅れて変更が捨てられた時に送る.
+    bool relist = 2;
+  }
+}

@@ -93,6 +93,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
 	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions, jobs: s.jobs}
 	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
+	mux.Handle(newJobServiceHandler(s.jobs))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.
 	mux.HandleFunc("GET "+blobPath, b.get)
@@ -103,7 +104,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 }
 
 // Close は, 実行中のジョブをキャンセルして終わるのを待ち, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
-// 拡張機能のストリームは終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, 開いているストリームを閉じる.
+// 拡張機能のストリームと JobService の WatchJobs は終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, それらを終わらせる.
 func (s *Server) Close() error {
 	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
 	s.signal.close()
