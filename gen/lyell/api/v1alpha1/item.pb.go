@@ -31,8 +31,6 @@ const (
 	ItemKind_ITEM_KIND_UNSPECIFIED ItemKind = 0
 	// ITEM_KIND_ASSET は, 中身 (blob) がバイト列そのものである item.
 	ItemKind_ITEM_KIND_ASSET ItemKind = 1
-	// ITEM_KIND_COLLECTION は, 中身が, 他の item への参照の一覧である item. 一覧の形式が決まるまでは作成できない.
-	ItemKind_ITEM_KIND_COLLECTION ItemKind = 2
 	// ITEM_KIND_EXTENSION は, 開かれた時に, extension で指定した拡張機能が中身を用意する item. blob を持たず, 拡張機能が読み取るデータを extension_data に持つ.
 	ItemKind_ITEM_KIND_EXTENSION ItemKind = 3
 )
@@ -42,13 +40,11 @@ var (
 	ItemKind_name = map[int32]string{
 		0: "ITEM_KIND_UNSPECIFIED",
 		1: "ITEM_KIND_ASSET",
-		2: "ITEM_KIND_COLLECTION",
 		3: "ITEM_KIND_EXTENSION",
 	}
 	ItemKind_value = map[string]int32{
 		"ITEM_KIND_UNSPECIFIED": 0,
 		"ITEM_KIND_ASSET":       1,
-		"ITEM_KIND_COLLECTION":  2,
 		"ITEM_KIND_EXTENSION":   3,
 	}
 )
@@ -373,12 +369,11 @@ const file_lyell_api_v1alpha1_item_proto_rawDesc = "" +
 	"blobSha256\x12!\n" +
 	"\tblob_size\x18\x05 \x01(\x03B\x04\xe2A\x01\x03R\bblobSize\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12%\n" +
-	"\x0eextension_data\x18\a \x01(\fR\rextensionData*m\n" +
+	"\x0eextension_data\x18\a \x01(\fR\rextensionData*o\n" +
 	"\bItemKind\x12\x19\n" +
 	"\x15ITEM_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
-	"\x0fITEM_KIND_ASSET\x10\x01\x12\x18\n" +
-	"\x14ITEM_KIND_COLLECTION\x10\x02\x12\x17\n" +
-	"\x13ITEM_KIND_EXTENSION\x10\x03BAZ?github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1b\x06proto3"
+	"\x0fITEM_KIND_ASSET\x10\x01\x12\x17\n" +
+	"\x13ITEM_KIND_EXTENSION\x10\x03\"\x04\b\x02\x10\x02*\x14ITEM_KIND_COLLECTIONBAZ?github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1b\x06proto3"
 
 var (
 	file_lyell_api_v1alpha1_item_proto_rawDescOnce sync.Once

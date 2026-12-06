@@ -38,8 +38,6 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSPECIFIED FieldViolationReason = 3
 	// FIELD_VIOLATION_REASON_KIND_UNKNOWN は, item の種類が ItemKind に存在しない値であること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNKNOWN FieldViolationReason = 4
-	// FIELD_VIOLATION_REASON_KIND_UNSUPPORTED は, CreateItem では item の種類が ItemKind に存在するが, まだ作成できないこと (ITEM_KIND_COLLECTION). CommitRevision では, item_id の item が collection で, まだ revision をコミットできないこと. field は item_id.
-	FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED FieldViolationReason = 5
 	// FIELD_VIOLATION_REASON_PARENTS_TOO_MANY は, parents の数が上限を超えていること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_PARENTS_TOO_MANY FieldViolationReason = 6
 	// FIELD_VIOLATION_REASON_PARENTS_DUPLICATE は, 同じ親が2回以上指定されていること. field は2つ目の親を指す.
@@ -80,7 +78,7 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_FILTER_FIELD_UNSUPPORTED FieldViolationReason = 24
 	// FIELD_VIOLATION_REASON_FILTER_OPERATOR_UNSUPPORTED は, 使用できない演算子 (OR, NOT, != など) か, そのフィールドでは使えない演算子を指定していること. 比較か, 比較を AND で結合したもの以外の式も含む.
 	FieldViolationReason_FIELD_VIOLATION_REASON_FILTER_OPERATOR_UNSUPPORTED FieldViolationReason = 25
-	// FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID は, 比較の値がフィールドに合わないこと. 型の合わない値, ITEM_KIND_ASSET, ITEM_KIND_COLLECTION, ITEM_KIND_EXTENSION 以外の item.kind, RFC 3339 の文字列でない時刻を含む.
+	// FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID は, 比較の値がフィールドに合わないこと. 型の合わない値, ITEM_KIND_ASSET, ITEM_KIND_EXTENSION 以外の item.kind, RFC 3339 の文字列でない時刻を含む.
 	FieldViolationReason_FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID FieldViolationReason = 26
 	// FIELD_VIOLATION_REASON_FILTER_FIELD_REPEATED は, item.kind を2回以上指定していること.
 	FieldViolationReason_FIELD_VIOLATION_REASON_FILTER_FIELD_REPEATED FieldViolationReason = 27
@@ -122,7 +120,6 @@ var (
 		2:  "FIELD_VIOLATION_REASON_BLOB_SHA256_MALFORMED",
 		3:  "FIELD_VIOLATION_REASON_KIND_UNSPECIFIED",
 		4:  "FIELD_VIOLATION_REASON_KIND_UNKNOWN",
-		5:  "FIELD_VIOLATION_REASON_KIND_UNSUPPORTED",
 		6:  "FIELD_VIOLATION_REASON_PARENTS_TOO_MANY",
 		7:  "FIELD_VIOLATION_REASON_PARENTS_DUPLICATE",
 		8:  "FIELD_VIOLATION_REASON_PARENTS_MISSING_EXPECTED_HEAD",
@@ -166,7 +163,6 @@ var (
 		"FIELD_VIOLATION_REASON_BLOB_SHA256_MALFORMED":         2,
 		"FIELD_VIOLATION_REASON_KIND_UNSPECIFIED":              3,
 		"FIELD_VIOLATION_REASON_KIND_UNKNOWN":                  4,
-		"FIELD_VIOLATION_REASON_KIND_UNSUPPORTED":              5,
 		"FIELD_VIOLATION_REASON_PARENTS_TOO_MANY":              6,
 		"FIELD_VIOLATION_REASON_PARENTS_DUPLICATE":             7,
 		"FIELD_VIOLATION_REASON_PARENTS_MISSING_EXPECTED_HEAD": 8,
@@ -1039,14 +1035,13 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\tHeadMoved\x12!\n" +
 	"\fcurrent_head\x18\x01 \x01(\tR\vcurrentHead\"$\n" +
 	"\x0eNameSuggestion\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xe1\x0f\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\xe3\x0f\n" +
 	"\x14FieldViolationReason\x12&\n" +
 	"\"FIELD_VIOLATION_REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#FIELD_VIOLATION_REASON_ID_MALFORMED\x10\x01\x120\n" +
 	",FIELD_VIOLATION_REASON_BLOB_SHA256_MALFORMED\x10\x02\x12+\n" +
 	"'FIELD_VIOLATION_REASON_KIND_UNSPECIFIED\x10\x03\x12'\n" +
 	"#FIELD_VIOLATION_REASON_KIND_UNKNOWN\x10\x04\x12+\n" +
-	"'FIELD_VIOLATION_REASON_KIND_UNSUPPORTED\x10\x05\x12+\n" +
 	"'FIELD_VIOLATION_REASON_PARENTS_TOO_MANY\x10\x06\x12,\n" +
 	"(FIELD_VIOLATION_REASON_PARENTS_DUPLICATE\x10\a\x128\n" +
 	"4FIELD_VIOLATION_REASON_PARENTS_MISSING_EXPECTED_HEAD\x10\b\x12-\n" +
@@ -1083,7 +1078,7 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"(FIELD_VIOLATION_REASON_LINK_TYPE_INVALID\x10&\x12)\n" +
 	"%FIELD_VIOLATION_REASON_LINK_DUPLICATE\x10'\x12)\n" +
 	"%FIELD_VIOLATION_REASON_LINKS_TOO_MANY\x10(\x12)\n" +
-	"%FIELD_VIOLATION_REASON_LINK_SELF_ITEM\x10)2\xf0\x03\n" +
+	"%FIELD_VIOLATION_REASON_LINK_SELF_ITEM\x10)\"\x04\b\x05\x10\x05*'FIELD_VIOLATION_REASON_KIND_UNSUPPORTED2\xf0\x03\n" +
 	"\vItemService\x12[\n" +
 	"\n" +
 	"CreateItem\x12%.lyell.api.v1alpha1.CreateItemRequest\x1a&.lyell.api.v1alpha1.CreateItemResponse\x12W\n" +

@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -21,7 +20,6 @@ import (
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	storagev1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/storage/v1alpha1"
-	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 )
 
@@ -133,43 +131,6 @@ func TestCommitRevision_RejectsExtensionDataForAsset(t *testing.T) {
 	req.UpdateMask = &fieldmaskpb.FieldMask{Paths: []string{"blob_sha256"}}
 	_, err := c.CommitRevision(context.Background(), connect.NewRequest(req))
 	wantViolation(t, "CommitRevision(blob を空に)", err, "content.blob_sha256", "BLOB_SHA256_REQUIRED")
-}
-
-// TestCommitRevision_RejectsCollection は, collection へのコミットを拒否することを確かめる. collection の item は API から作れないので, itemstore を直接呼んで作る.
-func TestCommitRevision_RejectsCollection(t *testing.T) {
-	s, c := newTestServer(t)
-	ctx := context.Background()
-	collection, err := s.items.CreateItem(ctx, itemstore.NewItem{
-		Kind: itemstore.KindCollection,
-		Content: itemstore.Content{
-			CreatedAt: time.Now(), AuthorUser: "u", AuthorMachine: "m",
-			Blob: blobstore.Sum(sha256.Sum256([]byte("c"))),
-		},
-		Data: strings.NewReader("c"),
-	})
-	if err != nil {
-		t.Fatalf("itemstore.CreateItem(collection) error = %v, want nil", err)
-	}
-	for _, item := range []itemstore.Item{collection} {
-		t.Run(string(item.Kind), func(t *testing.T) {
-			// 名前だけを変更する場合も拒否する.
-			for _, content := range []*apiv1alpha1.RevisionContent{{ExtensionData: []byte{9}}, {Name: "x"}} {
-				for _, validateOnly := range []bool{false, true} {
-					_, err := c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
-						ItemId: item.ID.String(), ExpectedHead: item.Head.String(), Content: content, ValidateOnly: validateOnly,
-					}))
-					wantViolation(t, "CommitRevision("+string(item.Kind)+" の item)", err, "item_id", "KIND_UNSUPPORTED")
-				}
-			}
-			got, err := s.items.Item(ctx, item.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Head != item.Head {
-				t.Errorf("拒否後の head = %s, want %s", got.Head, item.Head)
-			}
-		})
-	}
 }
 
 type testExtension func(context.Context, extension.ValidateRequest) error

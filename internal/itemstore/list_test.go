@@ -280,16 +280,16 @@ func TestListItems_FiltersByKind(t *testing.T) {
 	s, _ := openTestStore(t)
 	ctx := context.Background()
 	assets := createTestItems(t, s, 3)
-	collection, err := s.CreateItem(ctx, NewItem{Kind: KindCollection, Content: testContent("c"), Data: strings.NewReader("c")})
+	extension, err := s.CreateItem(ctx, NewItem{Kind: KindExtension, Extension: "lyell.clock", Content: extensionContent(t, nil)})
 	if err != nil {
-		t.Fatalf("CreateItem(collection) error = %v, want nil", err)
+		t.Fatalf("CreateItem(extension) error = %v, want nil", err)
 	}
 
 	if got := listAll(t, s, ListOptions{Kind: KindAsset, Limit: 2}, 3); !reflect.DeepEqual(got, itemIDs(assets)) {
 		t.Errorf("asset で絞り込んだ ID = %v, want %v", got, itemIDs(assets))
 	}
-	if got := listAll(t, s, ListOptions{Kind: KindCollection, Limit: 2}, 1); !reflect.DeepEqual(got, []ID{collection.ID}) {
-		t.Errorf("collection で絞り込んだ ID = %v, want [%s]", got, collection.ID)
+	if got := listAll(t, s, ListOptions{Kind: KindExtension, Limit: 2}, 1); !reflect.DeepEqual(got, []ID{extension.ID}) {
+		t.Errorf("extension で絞り込んだ ID = %v, want [%s]", got, extension.ID)
 	}
 }
 

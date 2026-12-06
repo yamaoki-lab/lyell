@@ -132,8 +132,7 @@ func TestCreateItem_RejectsWrongKindNameBlobCombinations(t *testing.T) {
 		{"asset が名前を持つ", NewItem{Kind: KindAsset, Extension: "lyell.clock", Content: testContent("a"), Data: strings.NewReader("a")}},
 		{"asset が blob を持たない", NewItem{Kind: KindAsset, Content: extensionContent(t, nil)}},
 		{"asset が extension_data を持つ", NewItem{Kind: KindAsset, Content: assetWithData, Data: strings.NewReader("a")}},
-		{"collection が名前を持つ", NewItem{Kind: KindCollection, Extension: "lyell.clock", Content: testContent("a"), Data: strings.NewReader("a")}},
-		{"collection が blob を持たない", NewItem{Kind: KindCollection, Content: extensionContent(t, nil)}},
+		{"廃止した collection", NewItem{Kind: "collection", Content: testContent("a"), Data: strings.NewReader("a")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

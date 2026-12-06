@@ -161,9 +161,6 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
-	if item.Kind != itemstore.KindAsset && item.Kind != itemstore.KindExtension {
-		return nil, invalidArgument("item_id", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED, fmt.Errorf("%s の item には, まだ revision をコミットできません", item.Kind)))
-	}
 	isExtension := item.Kind == itemstore.KindExtension
 	if isExtension && req.Msg.GetContent().GetBlobSha256() != "" {
 		return nil, extensionBlob()
@@ -413,13 +410,11 @@ func parseSum(s string) (blobstore.Sum, error) {
 	return sum, nil
 }
 
-// parseKind は, API の item の種類を itemstore の種類に変換する. collection は一覧の形式が決まるまで作成できない.
+// parseKind は, API の item の種類を itemstore の種類に変換する.
 func parseKind(k apiv1alpha1.ItemKind) (itemstore.Kind, error) {
 	switch k {
 	case apiv1alpha1.ItemKind_ITEM_KIND_ASSET:
 		return itemstore.KindAsset, nil
-	case apiv1alpha1.ItemKind_ITEM_KIND_COLLECTION:
-		return "", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_KIND_UNSUPPORTED, errors.New("collection は, 一覧の形式が決まるまで作成できません"))
 	case apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION:
 		return itemstore.KindExtension, nil
 	case apiv1alpha1.ItemKind_ITEM_KIND_UNSPECIFIED:
@@ -436,8 +431,6 @@ func kindToProto(kind itemstore.Kind) apiv1alpha1.ItemKind {
 	switch kind {
 	case itemstore.KindAsset:
 		return apiv1alpha1.ItemKind_ITEM_KIND_ASSET
-	case itemstore.KindCollection:
-		return apiv1alpha1.ItemKind_ITEM_KIND_COLLECTION
 	case itemstore.KindExtension:
 		return apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION
 	}
