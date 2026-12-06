@@ -80,7 +80,7 @@ const maxMessageBytes = 1 << 20
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	service := &itemService{items: s.items, log: s.log, extensions: s.extensions}
+	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions}
 	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.

@@ -40,12 +40,14 @@ type Registration struct {
 // ValidateRequest は, 保存前の revision の検査に渡す. Revision の ID は未割り当てで空.
 type ValidateRequest struct {
 	Revision *apiv1alpha1.Revision
+	Handle   Handle
 }
 
 // OpenRequest は, 開く revision と, ヘッダのみが必要かどうかを示す.
 type OpenRequest struct {
 	Revision *apiv1alpha1.Revision
 	HeadOnly bool
+	Handle   Handle
 }
 
 // OpenResult は, 拡張機能が返すストリームと HTTP ヘッダの値.
