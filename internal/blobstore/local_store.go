@@ -114,13 +114,15 @@ func (s *LocalStore) path(sum Sum) string {
 }
 
 // mkdirAllDurable は, os.MkdirAll と同じく dir までのディレクトリを作成する. 違いは, 新しく作成したディレクトリごとに親ディレクトリを fsync すること. これを行わないと, 停電発生時にディレクトリごと消失し, その配下で fsync したファイルも失われる可能性がある.
+//
+// 同じプロセスの他の Put が作成し, 親ディレクトリの fsync がまだ済んでいないディレクトリを見つけた時も, 成功を返す前に fsync する (unsyncedDirs). 既に永続化されたディレクトリだけなら fsync しない. Put はこの関数が成功してから blob を置くので, 既にある blob の Sync で確かめ直す必要は無い.
 func mkdirAllDurable(dir string) error {
 	info, err := os.Stat(dir)
 	if err == nil {
 		if !info.IsDir() {
 			return &os.PathError{Op: "mkdir", Path: dir, Err: errors.New("ディレクトリではないファイルが存在する")}
 		}
-		return nil
+		return unsyncedDirs.settle(dir)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -132,9 +134,10 @@ func mkdirAllDurable(dir string) error {
 			return err
 		}
 	}
+	unsyncedDirs.add(dir)
 	// 他の Put が同じディレクトリを同時に作成していることがあるので, 既に存在する場合はエラーにしない.
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := makeDir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	return syncDir(parent)
+	return unsyncedDirs.settle(dir)
 }
