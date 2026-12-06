@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -406,6 +407,35 @@ func TestExtensionItem_ValidatesThroughAPI(t *testing.T) {
 		UpdateMask: mask("name", "blob_sha256"),
 	})
 	wantNoCall()
+}
+
+// 作成時に指定したリンクも, コミットで引き継ぐリンクも, 拡張機能の検査に渡る.
+func TestExtensionItem_ValidateReceivesLinks(t *testing.T) {
+	const name = "lyell.clock"
+	calls := make(chan *apiv1alpha1.Revision, 2)
+	ext := testExtension(func(_ context.Context, req extension.ValidateRequest) error {
+		calls <- req.Revision
+		return nil
+	})
+	dir := t.TempDir()
+	_, hs := startTestServerWithConfig(t, Config{
+		DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs"),
+		Extensions: []extension.Registration{{Name: name, Extension: ext}},
+	})
+	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
+	links := &apiv1alpha1.LinkList{Links: []*apiv1alpha1.Link{itemLink(apiv1alpha1.LinkType_LINK_TYPE_REQUIRED, uuid.NewString())}}
+	created, err := c.CreateItem(t.Context(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{
+		Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: name, Links: links,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLinks(t, <-calls, links)
+	commit(t, c, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: created.Msg.GetItem().GetId(), ExpectedHead: created.Msg.GetItem().GetHead(),
+		Content: &apiv1alpha1.RevisionContent{ExtensionData: []byte("changed")},
+	})
+	assertLinks(t, <-calls, links)
 }
 
 func TestValidateExtension_PropagatesContextErrors(t *testing.T) {

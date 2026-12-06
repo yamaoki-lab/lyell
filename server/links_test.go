@@ -45,7 +45,18 @@ func TestRevisionLinks(t *testing.T) {
 	r1 := created.Msg.GetRevision()
 	assertLinks(t, r1, create.GetLinks())
 
-	req := &apiv1alpha1.CommitRevisionRequest{ItemId: r1.GetItemId(), ExpectedHead: r1.GetId(), Content: &apiv1alpha1.RevisionContent{Name: "inherit"}}
+	req := &apiv1alpha1.CommitRevisionRequest{ItemId: r1.GetItemId(), ExpectedHead: r1.GetId()}
+	_, err = c.CommitRevision(ctx, connect.NewRequest(req))
+	wantViolation(t, "引き継ぐだけで変更なし", err, "content", "REVISION_UNCHANGED")
+	wantCommitValidationError(t, c, req, err)
+
+	req.Content, req.ValidateOnly = &apiv1alpha1.RevisionContent{Name: "inherit"}, true
+	inherited, err := c.CommitRevision(ctx, connect.NewRequest(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLinks(t, inherited.Msg.GetRevision(), create.GetLinks())
+	req.ValidateOnly = false
 	r2 := commit(t, c, req)
 	assertLinks(t, r2, create.GetLinks())
 
@@ -157,9 +168,15 @@ func TestRevisionLinks_Unknown(t *testing.T) {
 	}
 	typ := apiv1alpha1.LinkType_LINK_TYPE_REQUIRED
 	req := &apiv1alpha1.CommitRevisionRequest{
-		ItemId: r1.GetItemId(), ExpectedHead: r1.GetId(), Content: &apiv1alpha1.RevisionContent{Name: "replace"},
+		ItemId: r1.GetItemId(), ExpectedHead: r1.GetId(),
 		Links: &apiv1alpha1.LinkList{Links: []*apiv1alpha1.Link{itemLink(typ, remote.String()), revisionLink(typ, remote.String())}},
 	}
+	// 残した future のリンクも並べ直して比べるので, 同じリンクを指定しただけなら変更にならない.
+	_, err = c.CommitRevision(context.Background(), connect.NewRequest(req))
+	wantViolation(t, "同じリンクを指定", err, "content", "REVISION_UNCHANGED")
+	wantCommitValidationError(t, c, req, err)
+
+	req.Content = &apiv1alpha1.RevisionContent{Name: "replace"}
 	r2 := commit(t, c, req)
 	assertBytes := func(rev *apiv1alpha1.Revision, name string, byRevision bool, want string) {
 		t.Helper()
