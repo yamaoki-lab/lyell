@@ -1,0 +1,132 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "lyell/api/v1alpha1/item.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// ExtensionService は, 拡張機能の子プロセスが Lyell に提供する. 各メソッドの意味は, Go のパッケージ extension のインタフェースと同じ.
+// 拡張機能が返したエラーは応答の failure で伝える. RPC のエラーは, 子プロセスが応答しないものとして扱う.
+service ExtensionService {
+  // Handshake は, 起動した直後に 1 回呼び, 契約の番号と拡張機能の名前が一致することを確かめる.
+  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  // Validate は, 新しい revision を検査する.
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  // Open は, revision を開く. 最初の応答が header か failure を持ち, 続く応答が中身のバイト列を持つ.
+  rpc Open(OpenRequest) returns (stream OpenResponse);
+  // ReviewRecords は, 長い間印の付いていない記録について尋ねる.
+  rpc ReviewRecords(ReviewRecordsRequest) returns (ReviewRecordsResponse);
+}
+
+// HandshakeRequest は, Handshake のリクエスト.
+message HandshakeRequest {
+  // contract は, Lyell が使う契約の番号. 互換性の無い変更をした時に増やす.
+  int32 contract = 1;
+  // extension は, Lyell に登録された拡張機能の名前.
+  string extension = 2;
+}
+
+// HandshakeResponse は, Handshake のレスポンス.
+message HandshakeResponse {
+  // contract は, 子プロセスが使う契約の番号.
+  int32 contract = 1;
+  // extension は, 子プロセスが実装する拡張機能の名前.
+  string extension = 2;
+}
+
+// Failure は, 拡張機能が返したエラー.
+message Failure {
+  // message は, エラーの文.
+  string message = 1;
+  // unavailable_reason は, このマシンの状態のために開けない理由. それ以外のエラーでは UNSPECIFIED.
+  UnavailableReason unavailable_reason = 2;
+}
+
+// UnavailableReason は, 拡張機能が, このマシンの状態のために revision を開けない理由.
+enum UnavailableReason {
+  // UNAVAILABLE_REASON_UNSPECIFIED は, このマシンの状態によるエラーではないこと.
+  UNAVAILABLE_REASON_UNSPECIFIED = 0;
+  // UNAVAILABLE_REASON_ENVIRONMENT_UNMET は, 環境が拡張機能の要件を満たしていないこと.
+  UNAVAILABLE_REASON_ENVIRONMENT_UNMET = 1;
+  // UNAVAILABLE_REASON_INPUT_MISSING は, 入力がこのマシンに無いこと.
+  UNAVAILABLE_REASON_INPUT_MISSING = 2;
+}
+
+// ValidateRequest は, Validate のリクエスト.
+message ValidateRequest {
+  // call_id は, この呼び出しの ID. HandleService の呼び出しで指定する.
+  string call_id = 1;
+  // revision は, 検査する revision.
+  lyell.api.v1alpha1.Revision revision = 2;
+}
+
+// ValidateResponse は, Validate のレスポンス.
+message ValidateResponse {
+  // failure は, 拒否した理由. 受け入れる場合は存在しない.
+  Failure failure = 1;
+}
+
+// OpenRequest は, Open のリクエスト.
+message OpenRequest {
+  // call_id は, この呼び出しの ID. 応答のストリームが終わるまで使える.
+  string call_id = 1;
+  // revision は, 開く revision.
+  lyell.api.v1alpha1.Revision revision = 2;
+  // head_only は, 中身のバイト列を必要としないこと.
+  bool head_only = 3;
+  // derived_from_heads は, derived_from のリンク先の item の ID と, その head の revision の ID.
+  map<string, string> derived_from_heads = 4;
+}
+
+// OpenResponse は, Open のレスポンス.
+message OpenResponse {
+  // part は, 応答の部分.
+  oneof part {
+    // header は, 開いた結果.
+    OpenHeader header = 1;
+    // failure は, 開けなかった理由.
+    Failure failure = 2;
+    // data は, 中身のバイト列の続き.
+    bytes data = 3;
+  }
+}
+
+// OpenHeader は, 開いた結果の, 中身のバイト列以外の部分.
+message OpenHeader {
+  // has_stream は, 中身のバイト列が続くこと.
+  bool has_stream = 1;
+  // revision_id は, 中身の代わりに返す出力の revision の ID.
+  string revision_id = 2;
+  // etag は, 中身を表す HTTP の ETag.
+  string etag = 3;
+  // content_type は, 中身のメディアタイプ.
+  string content_type = 4;
+  // content_security_policy は, 送るポリシー. 存在しなければ既定のポリシーを送り, 空なら何も送らない.
+  optional string content_security_policy = 5;
+}
+
+// Record は, 拡張機能自身の記録.
+message Record {
+  // key は, 記録のキー.
+  bytes key = 1;
+  // revision_id は, 記録が指す出力の revision の ID.
+  string revision_id = 2;
+  // mark_time は, 最後に使用中の印を付けた時刻.
+  google.protobuf.Timestamp mark_time = 3;
+}
+
+// ReviewRecordsRequest は, ReviewRecords のリクエスト.
+message ReviewRecordsRequest {
+  // call_id は, この呼び出しの ID.
+  string call_id = 1;
+  // records は, 尋ねる記録.
+  repeated Record records = 2;
+}
+
+// ReviewRecordsResponse は, ReviewRecords のレスポンス.
+message ReviewRecordsResponse {
+  // failure は, 拡張機能が返したエラー.
+  Failure failure = 1;
+}
