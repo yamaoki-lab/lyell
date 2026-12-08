@@ -62,7 +62,7 @@ type ItemServiceClient interface {
 	// 統合でない (親が1つの) revision の引き継ぎ後の content と親以外のリンクが, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
 	// head が expected_head から変更されていたら, 何も記録せずに ABORTED を返し, 詳細情報に HeadMoved を付与する.
 	// blob が存在しなければ, FAILED_PRECONDITION を返す. 引き継ぎ元となる expected_head の revision が間引かれていても, FAILED_PRECONDITION を返す.
-	// 拡張機能の item では blob_sha256 を指定できない. extension_data が変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
+	// 拡張機能の item では blob_sha256 を指定できない. extension_data または親以外のリンクが変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
 	CommitRevision(context.Context, *connect.Request[v1alpha1.CommitRevisionRequest]) (*connect.Response[v1alpha1.CommitRevisionResponse], error)
 }
 
@@ -163,7 +163,7 @@ type ItemServiceHandler interface {
 	// 統合でない (親が1つの) revision の引き継ぎ後の content と親以外のリンクが, expected_head の revision と同じなら, 何も記録せずに INVALID_ARGUMENT を返す.
 	// head が expected_head から変更されていたら, 何も記録せずに ABORTED を返し, 詳細情報に HeadMoved を付与する.
 	// blob が存在しなければ, FAILED_PRECONDITION を返す. 引き継ぎ元となる expected_head の revision が間引かれていても, FAILED_PRECONDITION を返す.
-	// 拡張機能の item では blob_sha256 を指定できない. extension_data が変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
+	// 拡張機能の item では blob_sha256 を指定できない. extension_data または親以外のリンクが変わる時は CreateItem と同じ検査を行う. 名前のみの変更には拡張機能の登録を必要としない.
 	CommitRevision(context.Context, *connect.Request[v1alpha1.CommitRevisionRequest]) (*connect.Response[v1alpha1.CommitRevisionResponse], error)
 }
 
