@@ -1,0 +1,99 @@
+// Package child は, 拡張機能を, Lyell が起動する子プロセスとして動かす.
+//
+//	func main() {
+//		if err := child.Serve("example.clock", clock{}); err != nil {
+//			log.Fatal(err)
+//		}
+//	}
+//
+// 拡張機能は, Lyell のプロセスの中で動かす時と同じものを渡せる. ただし, Open のストリームは Seek できないので, Range には応答しない. ハンドルはまだ使えず, errors.ErrUnsupported を返す.
+package child
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"sync"
+
+	"connectrpc.com/connect"
+
+	"github.com/yamaoki-lab/lyell/extension"
+	childprocessv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1"
+	"github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1/childprocessv1alpha1connect"
+	"github.com/yamaoki-lab/lyell/internal/childcontract"
+	"github.com/yamaoki-lab/lyell/internal/childproc"
+)
+
+// Serve は, 名前 name の拡張機能 ext を, このプロセスを起動した Lyell に提供する. Lyell との接続が切れると戻るので, 呼び出し側はすぐにプロセスを終える.
+func Serve(name string, ext extension.Extension) error {
+	conns, err := childproc.Inherit()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conns.Close() }()
+	mux := http.NewServeMux()
+	mux.Handle(childprocessv1alpha1connect.NewExtensionServiceHandler(&service{name: name, ext: ext}))
+	childproc.ServeHTTP(conns.Serve, mux)
+	return nil
+}
+
+type service struct {
+	name string
+	ext  extension.Extension
+}
+
+func (s *service) Handshake(context.Context, *connect.Request[childprocessv1alpha1.HandshakeRequest]) (*connect.Response[childprocessv1alpha1.HandshakeResponse], error) {
+	return connect.NewResponse(&childprocessv1alpha1.HandshakeResponse{Contract: childcontract.Version, Extension: s.name}), nil
+}
+
+func (s *service) Validate(ctx context.Context, req *connect.Request[childprocessv1alpha1.ValidateRequest]) (*connect.Response[childprocessv1alpha1.ValidateResponse], error) {
+	err := s.ext.Validate(ctx, extension.ValidateRequest{Revision: req.Msg.GetRevision(), Handle: unsupported{}})
+	return connect.NewResponse(&childprocessv1alpha1.ValidateResponse{Failure: childcontract.EncodeFailure(err)}), nil
+}
+
+func (s *service) ReviewRecords(ctx context.Context, req *connect.Request[childprocessv1alpha1.ReviewRecordsRequest]) (*connect.Response[childprocessv1alpha1.ReviewRecordsResponse], error) {
+	records := make([]extension.Record, len(req.Msg.GetRecords()))
+	for i, r := range req.Msg.GetRecords() {
+		records[i] = extension.Record{Key: r.GetKey(), RevisionID: r.GetRevisionId(), MarkTime: r.GetMarkTime().AsTime()}
+	}
+	err := s.ext.ReviewRecords(ctx, extension.ReviewRequest{Records: records, Handle: unsupported{}})
+	return connect.NewResponse(&childprocessv1alpha1.ReviewRecordsResponse{Failure: childcontract.EncodeFailure(err)}), nil
+}
+
+func (s *service) Open(ctx context.Context, req *connect.Request[childprocessv1alpha1.OpenRequest], stream *connect.ServerStream[childprocessv1alpha1.OpenResponse]) error {
+	result, err := s.ext.Open(ctx, extension.OpenRequest{
+		Revision: req.Msg.GetRevision(), HeadOnly: req.Msg.GetHeadOnly(), DerivedFromHeads: req.Msg.GetDerivedFromHeads(),
+		Handle: unsupported{},
+	})
+	if err != nil {
+		return stream.Send(&childprocessv1alpha1.OpenResponse{Part: &childprocessv1alpha1.OpenResponse_Failure{Failure: childcontract.EncodeFailure(err)}})
+	}
+	if result.Stream != nil {
+		closeStream := sync.OnceFunc(func() { _ = result.Stream.Close() })
+		defer closeStream()
+		// クライアントが切断したら, 読み取りの途中でも閉じる.
+		defer context.AfterFunc(ctx, closeStream)()
+	}
+	if err := stream.Send(&childprocessv1alpha1.OpenResponse{Part: &childprocessv1alpha1.OpenResponse_Header{Header: &childprocessv1alpha1.OpenHeader{
+		HasStream: result.Stream != nil, RevisionId: result.RevisionID, Etag: result.ETag,
+		ContentType: result.ContentType, ContentSecurityPolicy: result.ContentSecurityPolicy,
+	}}}); err != nil || result.Stream == nil || req.Msg.GetHeadOnly() {
+		return err
+	}
+	buf := make([]byte, childcontract.ChunkSize)
+	for {
+		n, err := result.Stream.Read(buf)
+		if n > 0 {
+			if err := stream.Send(&childprocessv1alpha1.OpenResponse{Part: &childprocessv1alpha1.OpenResponse_Data{Data: buf[:n]}}); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}

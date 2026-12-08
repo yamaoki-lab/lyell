@@ -1,0 +1,255 @@
+// Package childextension は, 子プロセスで動く拡張機能を, Lyell のプロセスの中の拡張機能と同じように見せる.
+package childextension
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/yamaoki-lab/lyell/extension"
+	childprocessv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1"
+	"github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1/childprocessv1alpha1connect"
+	"github.com/yamaoki-lab/lyell/internal/childcontract"
+	"github.com/yamaoki-lab/lyell/internal/childproc"
+)
+
+// Process は, 起動した子プロセス.
+type Process interface {
+	// Conns は, Lyell がサーバになる接続と, クライアントになる接続を返す.
+	Conns() (serve, call net.Conn)
+	// Stop は, 子プロセスを孫プロセスごと止め, 終わるまで待つ. 何度呼んでもよい.
+	Stop()
+}
+
+// Config は, New に渡す設定.
+type Config struct {
+	// Name は, 拡張機能の名前.
+	Name string
+	// Start は, 子プロセスを起動する. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
+	Start func(output func(line string)) (Process, error)
+	// StartTimeout は, 起動してから Handshake が終わるまでの上限.
+	StartTimeout time.Duration
+	// 子プロセスが PingInterval の間何も送らなければ ping を送り, PingTimeout 以内に応答が無ければ止める.
+	PingInterval, PingTimeout time.Duration
+	Logger                    *slog.Logger
+}
+
+// Proxy は, 子プロセスで動く拡張機能. 子プロセスは, 最初に必要になった時に起動する.
+type Proxy struct {
+	cfg Config
+	// turn は, 子プロセスの起動を 1 つずつにし, current と closed を守る. 待つ間に context の終了に気付けるよう, channel にする.
+	turn    chan struct{}
+	current *child
+	closed  bool
+}
+
+// child は, Handshake の済んだ子プロセス.
+type child struct {
+	process Process
+	client  childprocessv1alpha1connect.ExtensionServiceClient
+	broken  atomic.Bool // 接続が切れた
+}
+
+// New は, 子プロセスを起動せずに Proxy を返す.
+func New(cfg Config) *Proxy { return &Proxy{cfg: cfg, turn: make(chan struct{}, 1)} }
+
+// Close は, 子プロセスを止め, 以後は起動しない.
+func (p *Proxy) Close() error {
+	p.turn <- struct{}{}
+	defer func() { <-p.turn }()
+	p.closed = true
+	if p.current != nil {
+		p.current.process.Stop()
+	}
+	return nil
+}
+
+// acquire は, 動いている子プロセスを返す. 無ければ起動する.
+func (p *Proxy) acquire(ctx context.Context) (*child, error) {
+	select {
+	case p.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-p.turn }()
+	if p.closed {
+		return nil, p.notResponding(ctx, errors.New("プロキシは閉じられています"))
+	}
+	if p.current != nil && !p.current.broken.Load() {
+		return p.current, nil
+	}
+	started, err := p.start(ctx)
+	if err != nil {
+		return nil, p.notResponding(ctx, err)
+	}
+	p.current = started
+	return started, nil
+}
+
+func (p *Proxy) start(ctx context.Context) (*child, error) {
+	process, err := p.cfg.Start(func(line string) {
+		p.cfg.Logger.Info("拡張機能の子プロセスの出力", "extension", p.cfg.Name, "line", line)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("子プロセスを起動できません: %w", err)
+	}
+	serve, call := process.Conns()
+	c := &child{process: process}
+	// 接続の切れた子プロセスは使えないので止め, 次の呼び出しで起動し直す.
+	watched := &watchedConn{Conn: call, closed: func() {
+		if !c.broken.Swap(true) {
+			go process.Stop()
+		}
+	}}
+	c.client = childprocessv1alpha1connect.NewExtensionServiceClient(childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout), childcontract.BaseURL)
+	// 子プロセスからの呼び出しは, まだ全て断る.
+	go childproc.ServeHTTP(serve, http.NotFoundHandler())
+
+	// 起動を待つ他の呼び出しのため, この呼び出しがキャンセルされても続ける.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.StartTimeout)
+	defer cancel()
+	resp, err := c.client.Handshake(ctx, connect.NewRequest(&childprocessv1alpha1.HandshakeRequest{Contract: childcontract.Version, Extension: p.cfg.Name}))
+	if err == nil && (resp.Msg.GetContract() != childcontract.Version || resp.Msg.GetExtension() != p.cfg.Name) {
+		err = fmt.Errorf("契約の番号 %d と名前 %q が, %d と %q に一致しません", resp.Msg.GetContract(), resp.Msg.GetExtension(), childcontract.Version, p.cfg.Name)
+	}
+	if err != nil {
+		process.Stop()
+		return nil, fmt.Errorf("子プロセスとの最初のやり取りに失敗しました: %w", err)
+	}
+	return c, nil
+}
+
+// notResponding は, 子プロセスの失敗を記録し, API の呼び出し側に返すエラーにする.
+func (p *Proxy) notResponding(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	p.cfg.Logger.ErrorContext(ctx, "拡張機能の子プロセスが応答しない", "extension", p.cfg.Name, "err", err)
+	return &extension.UnavailableError{Reason: extension.NotResponding, Message: fmt.Sprintf("拡張機能 %q が応答しません", p.cfg.Name)}
+}
+
+// watchedConn は, 子プロセスが終わったか, ping への応答が無くて HTTP のクライアントが接続を閉じたことを知らせる.
+type watchedConn struct {
+	net.Conn
+	closed func()
+}
+
+// Read は, 進行中の呼び出しが失敗する前に, 接続が切れたことを知らせる.
+func (c *watchedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil {
+		c.closed()
+	}
+	return n, err
+}
+
+func (c *watchedConn) Close() error {
+	defer c.closed()
+	return c.Conn.Close()
+}
+
+// Validate は, extension.Extension を実装する.
+func (p *Proxy) Validate(ctx context.Context, req extension.ValidateRequest) error {
+	c, err := p.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	resp, err := c.client.Validate(ctx, connect.NewRequest(&childprocessv1alpha1.ValidateRequest{Revision: req.Revision}))
+	if err != nil {
+		return p.notResponding(ctx, err)
+	}
+	return childcontract.DecodeFailure(resp.Msg.GetFailure())
+}
+
+// ReviewRecords は, extension.Extension を実装する.
+func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
+	c, err := p.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	records := make([]*childprocessv1alpha1.Record, len(req.Records))
+	for i, r := range req.Records {
+		records[i] = &childprocessv1alpha1.Record{Key: r.Key, RevisionId: r.RevisionID, MarkTime: timestamppb.New(r.MarkTime)}
+	}
+	resp, err := c.client.ReviewRecords(ctx, connect.NewRequest(&childprocessv1alpha1.ReviewRecordsRequest{Records: records}))
+	if err != nil {
+		return p.notResponding(ctx, err)
+	}
+	return childcontract.DecodeFailure(resp.Msg.GetFailure())
+}
+
+// Open は, extension.Extension を実装する.
+func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
+	c, err := p.acquire(ctx)
+	if err != nil {
+		return extension.OpenResult{}, err
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	s := &openStream{finish: cancel}
+	stream, err := c.client.Open(streamCtx, connect.NewRequest(&childprocessv1alpha1.OpenRequest{
+		Revision: req.Revision, HeadOnly: req.HeadOnly, DerivedFromHeads: req.DerivedFromHeads,
+	}))
+	if err != nil {
+		s.finish()
+		return extension.OpenResult{}, p.notResponding(ctx, err)
+	}
+	s.stream = stream
+	if !stream.Receive() {
+		err := stream.Err()
+		s.finish()
+		return extension.OpenResult{}, p.notResponding(ctx, errors.Join(errors.New("応答がありません"), err))
+	}
+	header := stream.Msg().GetHeader()
+	if header == nil {
+		defer s.finish()
+		if err := childcontract.DecodeFailure(stream.Msg().GetFailure()); err != nil {
+			return extension.OpenResult{}, err
+		}
+		return extension.OpenResult{}, errors.New("子プロセスの応答に header も failure もありません")
+	}
+	result := extension.OpenResult{
+		RevisionID: header.GetRevisionId(), ETag: header.GetEtag(), ContentType: header.GetContentType(), ContentSecurityPolicy: header.ContentSecurityPolicy,
+	}
+	if header.GetHasStream() {
+		result.Stream = s
+	} else {
+		s.finish()
+	}
+	return result, nil
+}
+
+// openStream は, 子プロセスが返す中身のバイト列. Close は, 待っている Read を終わらせる.
+type openStream struct {
+	stream *connect.ServerStreamForClient[childprocessv1alpha1.OpenResponse]
+	finish func()
+	rest   []byte
+}
+
+func (s *openStream) Read(b []byte) (int, error) {
+	for len(s.rest) == 0 {
+		if !s.stream.Receive() {
+			if err := s.stream.Err(); err != nil {
+				return 0, err
+			}
+			return 0, io.EOF
+		}
+		s.rest = s.stream.Msg().GetData()
+	}
+	n := copy(b, s.rest)
+	s.rest = s.rest[n:]
+	return n, nil
+}
+
+func (s *openStream) Close() error {
+	s.finish()
+	return nil
+}

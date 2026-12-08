@@ -8,6 +8,8 @@ const (
 	EnvironmentUnmet UnavailableReason = iota + 1
 	// InputMissing は, 入力がこのマシンに無いこと.
 	InputMissing
+	// NotResponding は, 拡張機能の子プロセスを起動できないか, 応答しないこと. Lyell が返すもので, 拡張機能は使わない.
+	NotResponding
 )
 
 // UnavailableError は, このマシンの状態のために revision を開けないことを表す. Message は API の呼び出し側に返される.
