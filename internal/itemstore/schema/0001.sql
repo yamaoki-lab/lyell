@@ -1,4 +1,4 @@
--- schema version 1: item と revision, revision のリンクとリンクの型の4つのテーブル (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41).
+-- schema version 1: item と revision, revision のリンクとリンクの型, 拡張機能が処理を終えた位置の 5 つのテーブル (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41, yamaoki-lab/lyell#45).
 --
 -- このファイルは公開後に変更しない. 適用済みの DB には二度と適用されないので, 変更すると, 新しく作成した DB とマイグレーションしてきた DB でスキーマが食い違う. 変更は次の番号のファイルで行う.
 -- 公開とは, Lyell の最初のタグ (v0.1.0) を打つこと. それより前は実データを記録した DB が存在しないので, 変更してよい (その場合は schema_test.go の SHA-256 も更新する).
@@ -36,10 +36,13 @@ CREATE TABLE revisions (
   -- blob_sha256 と blob_size は, 両方が値を持つか, 両方が NULL かのどちらか. 間引かれていない revision でも, 開かれた時に拡張機能が中身を用意する item の revision は blob を持たない. どの種類の item の revision が blob を持つかは, 種類が増えた時にテーブルを作り直さずに済むよう, Go の側で検査する.
   -- blob_sha256 は blob への参照で, バイト列が手元にあるか (転送の対象から外した場合等) とは独立している. 手元にあるかは記録せず, その都度 blobstore に問い合わせる.
   -- blob_size も記録する. 作業コピーを OS のファイルシステムとして見せる時に, 一覧を表示するたびに blob のサイズを問い合わせることを避けるため. blob が手元に無いマシンでも答えられる.
-  -- 主キーの NOT NULL: SQLite は過去との互換性のため, 行番号を持つテーブルの主キーに NULL を許してしまう.
-  -- WITHOUT ROWID にしない: body が数 KB になりうるので, 行を主キーの順に格納すると遅くなる.
+  -- number: このマシンで revision を書き込んだ順の番号 (yamaoki-lab/lyell#45). ある番号より後に書き込まれた revision を, 順に読むために使う. ID は, 他のマシンで作られた revision を受け取ると書き込み順と一致しない. body の一部ではなく, 同期もせず, 間引いても残る.
+  -- AUTOINCREMENT: 最後の revision を削除しても, その番号を再び使わない. 再び使うと, その番号まで読み終えた側が新しい revision を見落とす. 番号はトランザクションの中で決まるので, ロールバックすると消費されない.
+  -- 番号を主キーにするのは, SQLite が行番号をそのまま使い, 番号のためのインデックスが要らないため. 他のテーブルは id で参照する.
+  -- WITHOUT ROWID にしない: AUTOINCREMENT は rowid テーブルでしか使えず, body が数 KB になりうるため主キーの B-tree に大きな行を直接格納すると遅くなる.
   -- UNIQUE (item_id, id): items の外部キー (id, head) の参照先. item_id で検索するインデックスも兼ねる.
-  id             BLOB NOT NULL PRIMARY KEY CHECK (length(id) = 16),  -- UUIDv7
+  number         INTEGER PRIMARY KEY AUTOINCREMENT,
+  id             BLOB NOT NULL UNIQUE CHECK (length(id) = 16),  -- UUIDv7
   item_id        BLOB NOT NULL REFERENCES items (id) DEFERRABLE INITIALLY DEFERRED CHECK (length(item_id) = 16),
   created_at     INTEGER,  -- 記録時刻. Unix ミリ秒 (UTC). 中身が表す本来の日時は body に持たせる
   author_user    TEXT,     -- 記録した利用者. 認証を経ない経路では anonymous
@@ -117,3 +120,14 @@ CREATE UNIQUE INDEX revision_links_target_item
 CREATE INDEX revision_links_source_revision
   -- revision のリンク (親を含む) を読むため.
   ON revision_links (source_revision);
+
+CREATE TABLE extension_progress (
+  -- 記録された revision を順に読む拡張機能が, どこまで処理を終えたか (yamaoki-lab/lyell#45). 拡張機能ごとに 1 行. 行が無ければ 0 (最初から読む).
+  --
+  -- revisions.number がこのマシンだけの番号なので, このテーブルも同期しない.
+  -- revisions への外部キーにしない: 処理を終えた revision が後で削除されても, 位置は変わらない.
+  -- 最新の番号を超えないことと, 番号が戻らないことは, Go の側で守る.
+  -- WITHOUT ROWID: 行が小さく, 主キーでだけ引くため.
+  extension TEXT NOT NULL PRIMARY KEY,                    -- 拡張機能の名前
+  number    INTEGER NOT NULL CHECK (number >= 0)          -- 処理を終えた revisions.number
+) STRICT, WITHOUT ROWID;

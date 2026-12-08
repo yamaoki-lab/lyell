@@ -21,6 +21,8 @@ type Store struct {
 	read  *sql.DB // 読み取り用. 書き込み処理はエラーとなる
 	blobs *blobstore.Store
 	log   *slog.Logger
+
+	recorded func() // nil なら呼ばない
 }
 
 // Config は, Open に渡す設定. 設定項目の追加時に呼び出し側のコード変更を不要にするため, 引数を個別に並べず構造体として受け取る. 未指定の項目はゼロ値となる.
@@ -31,6 +33,8 @@ type Config struct {
 	Blobs *blobstore.Store
 	// Logger は, 後から追跡できるよう重要なイベント (schema version の更新等) を出力する先. 出力先は呼び出し側が決定する. nil の場合は出力しない.
 	Logger *slog.Logger
+	// Recorded は, revision を記録するたびに, コミットの後, 書き込みトランザクションの外で呼ぶ関数. RecordedAfter の続きを待つ側を起こすために使う. 同時に呼ばれることがある. 記録した側は戻るまで待つので, すぐに戻ること. nil なら呼ばない.
+	Recorded func()
 }
 
 // minSQLiteVersion は, 必要な機能が揃う SQLite のバージョン. STRICT は 3.37.0 以降, VACUUM INTO は 3.27.0 以降で利用可能.
@@ -98,7 +102,7 @@ func open(ctx context.Context, cfg Config, ms []migration) (*Store, error) {
 		return nil, err
 	}
 
-	return &Store{write: write, read: read, blobs: cfg.Blobs, log: log}, nil
+	return &Store{write: write, read: read, blobs: cfg.Blobs, log: log, recorded: cfg.Recorded}, nil
 }
 
 // Close は, DB を閉じる.
