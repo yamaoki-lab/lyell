@@ -197,6 +197,16 @@ func readLinks(ctx context.Context, tx *sql.Tx, id ID) ([]Link, error) {
 	return readRevisionLinks(ctx, tx, id, false)
 }
 
+// CopyableLinks は, revision id からの親以外のリンクのうち, 次の revision が引き継ぐもの (型が copyable なもの) を, Revision の Links と同じ順に返す.
+func (s *Store) CopyableLinks(ctx context.Context, id ID) ([]Link, error) {
+	tx, err := s.read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return readRevisionLinks(ctx, tx, id, true)
+}
+
 func readRevisionLinks(ctx context.Context, tx *sql.Tx, id ID, copyableOnly bool) ([]Link, error) {
 	query := `SELECT type_name, type_major, target_revision, target_item FROM revision_links
 		WHERE source_revision = ? AND NOT (type_name = ? AND type_major = ?)`
