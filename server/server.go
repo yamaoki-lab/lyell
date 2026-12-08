@@ -25,6 +25,7 @@ import (
 	"github.com/yamaoki-lab/lyell/extension"
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
+	"github.com/yamaoki-lab/lyell/internal/childextension"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 	"github.com/yamaoki-lab/lyell/internal/jobqueue"
 )
@@ -39,6 +40,8 @@ type Config struct {
 	Logger *slog.Logger
 	// Extensions は, 起動時に登録する拡張機能. 名前は重複できない.
 	Extensions []extension.Registration
+	// ChildExtensions は, 子プロセスで実行する拡張機能. 名前は, Extensions とも重複できない.
+	ChildExtensions []ChildExtension
 	// JobCores は, 拡張機能等のバックグラウンドのジョブが, 同時に使うコア数の上限. 1 未満なら, マシンのコア数.
 	JobCores int
 }
@@ -54,6 +57,7 @@ type Server struct {
 	loans      *loans
 	jobs       *jobqueue.Queue
 	lending    *blobstore.Lending
+	children   []*childextension.Proxy
 }
 
 // Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
@@ -61,13 +65,14 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.BlobDir == "" {
 		return nil, errors.New("blob の保存先 (BlobDir) が指定されていない")
 	}
-	extensions, err := registerExtensions(cfg.Extensions)
-	if err != nil {
-		return nil, err
-	}
 	log := cfg.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	children, registrations := childExtensions(cfg.ChildExtensions, log)
+	extensions, err := registerExtensions(slices.Concat(cfg.Extensions, registrations))
+	if err != nil {
+		return nil, err
 	}
 	local := blobstore.NewLocalStore(cfg.BlobDir)
 	// 落ちた Put が残した書きかけの一時ファイルを消す. 消せなくても blob の読み書きには影響しないので, 記録して続ける.
@@ -89,7 +94,7 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	jobs := jobqueue.New(jobqueue.Config{Cores: cfg.JobCores, Logger: log})
 	service := &itemService{items: items, blobs: blobs, log: log, extensions: extensions, jobs: jobs, lending: lending}
-	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending}
+	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending, children: children}
 	// 拡張機能は, 渡されたリーダをすぐに使うことがある.
 	subscribe(cfg.Extensions, service, signal, s.loans)
 	return s, nil
@@ -112,13 +117,16 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+itemsPath+"{id}/content", c.item)
 }
 
-// Close は, リーダと, それを通じて貸し出したハンドルを使えなくし, 実行中のジョブをキャンセルして終わるのを待ち, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
+// Close は, リーダと, それを通じて貸し出したハンドルを使えなくし, 実行中のジョブをキャンセルして終わるのを待ち, 拡張機能の子プロセスを止め, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
 // 拡張機能のストリームと JobService の WatchJobs は終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, それらを終わらせる.
 func (s *Server) Close() error {
 	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
 	s.signal.close()
 	s.loans.close()
 	s.jobs.Close()
+	for _, child := range s.children {
+		_ = child.Close()
+	}
 	return errors.Join(s.lending.Close(), s.items.Close())
 }
 

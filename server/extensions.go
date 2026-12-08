@@ -66,6 +66,10 @@ func (s *itemService) validateExtension(ctx context.Context, name string, rev it
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return s.connectError(ctx, err)
 		}
+		var unavailable *extension.UnavailableError
+		if errors.As(err, &unavailable) && unavailable.Reason == extension.NotResponding {
+			return connect.NewError(connect.CodeUnavailable, unavailable)
+		}
 		return invalidArgument("content.extension_data", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_REJECTED, err))
 	}
 	return nil

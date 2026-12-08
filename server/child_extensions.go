@@ -1,0 +1,66 @@
+package server
+
+import (
+	"log/slog"
+	"net"
+	"time"
+
+	"github.com/yamaoki-lab/lyell/extension"
+	"github.com/yamaoki-lab/lyell/internal/childextension"
+	"github.com/yamaoki-lab/lyell/internal/childproc"
+)
+
+const (
+	childStartTimeout = 10 * time.Second
+	childPingInterval = 15 * time.Second
+	childPingTimeout  = 15 * time.Second
+)
+
+// ChildExtension は, 子プロセスで実行する拡張機能. 最初に必要になった時に起動する. Go で書く子プロセスは, パッケージ extension/child を使う.
+type ChildExtension struct {
+	Name string
+	// Path は, 実行ファイルのパス. PATH からは探さない.
+	Path string
+	Args []string
+	// Env は, 子プロセスに渡す環境変数の全て ("名前=値"). このプロセスの環境変数は引き継がない.
+	Env []string
+	// Start が nil でなければ, Path を起動する代わりに呼ぶ. OS の仕組み (macOS の XPC 等) で子プロセスに接続するプロダクトが使う. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
+	Start func(output func(line string)) (ChildProcess, error)
+}
+
+// ChildProcess は, ChildExtension の Start が返す子プロセス.
+type ChildProcess interface {
+	// Conns は, Lyell がサーバになる接続と, クライアントになる接続を返す. 子プロセスが終わると, 読み取りがエラーになる必要がある.
+	Conns() (serve, call net.Conn)
+	// Stop は, 子プロセスを止め, 終わるまで待つ. 何度呼んでもよい.
+	Stop()
+}
+
+type ownedProcess struct{ *childproc.Process }
+
+func (p ownedProcess) Conns() (serve, call net.Conn) {
+	return p.Process.Conns.Serve, p.Process.Conns.Call
+}
+
+func childExtensions(declared []ChildExtension, log *slog.Logger) ([]*childextension.Proxy, []extension.Registration) {
+	var proxies []*childextension.Proxy
+	var registrations []extension.Registration
+	for _, d := range declared {
+		proxy := childextension.New(childextension.Config{
+			Name: d.Name, Logger: log, StartTimeout: childStartTimeout, PingInterval: childPingInterval, PingTimeout: childPingTimeout,
+			Start: func(output func(string)) (childextension.Process, error) {
+				if d.Start != nil {
+					return d.Start(output)
+				}
+				p, err := childproc.Start(childproc.Command{Path: d.Path, Args: d.Args, Env: d.Env, Output: output})
+				if err != nil {
+					return nil, err
+				}
+				return ownedProcess{p}, nil
+			},
+		})
+		proxies = append(proxies, proxy)
+		registrations = append(registrations, extension.Registration{Name: d.Name, Extension: proxy})
+	}
+	return proxies, registrations
+}
