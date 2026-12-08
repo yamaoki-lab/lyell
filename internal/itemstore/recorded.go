@@ -15,6 +15,8 @@ type Recorded struct {
 	Kind       Kind
 	// Extension は, item の中身を用意する拡張機能の名前. Kind が KindExtension の時だけ値を持つ.
 	Extension string
+	// MadeBy は, item を作った拡張機能の名前. 拡張機能が作った item だけが値を持つ.
+	MadeBy string
 }
 
 // commitRecorded は, revision を記録するトランザクションをコミットし, 成功したら Config.Recorded を呼ぶ. revision を記録する処理は, 必ずこれでコミットする.
@@ -33,7 +35,7 @@ func (s *Store) RecordedAfter(ctx context.Context, number int64, limit int) ([]R
 	if limit < 1 {
 		return nil, fmt.Errorf("%w: limit が %d です (1 以上である必要があります)", ErrInvalid, limit)
 	}
-	rows, err := s.read.QueryContext(ctx, `SELECT r.number, r.item_id, r.id, i.kind, coalesce(i.extension, '')
+	rows, err := s.read.QueryContext(ctx, `SELECT r.number, r.item_id, r.id, i.kind, coalesce(i.extension, ''), coalesce(i.made_by, '')
 		FROM revisions r JOIN items i ON i.id = r.item_id
 		WHERE r.number > ? ORDER BY r.number LIMIT ?`, number, limit)
 	if err != nil {
@@ -44,7 +46,7 @@ func (s *Store) RecordedAfter(ctx context.Context, number int64, limit int) ([]R
 	for rows.Next() {
 		var r Recorded
 		var item, revision []byte
-		if err := rows.Scan(&r.Number, &item, &revision, &r.Kind, &r.Extension); err != nil {
+		if err := rows.Scan(&r.Number, &item, &revision, &r.Kind, &r.Extension, &r.MadeBy); err != nil {
 			return nil, err
 		}
 		if err := scanID(item, &r.ItemID); err != nil {

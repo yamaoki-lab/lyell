@@ -29,6 +29,20 @@ type RecordedReader interface {
 	ReadAfter(ctx context.Context, number int64) ([]Recorded, error)
 	// ReportProcessed は, number までの全ての revision の処理を終えたことを保存する. 最新の番号を超える値は拒否する. 保存済みの番号より小さい値では, 保存済みの番号は変わらない.
 	ReportProcessed(ctx context.Context, number int64) error
+	// Borrow は, 記録された revision 1 つの中身と, それを開く時と同じ範囲を扱えるハンドルを借りる. 使い終えたら返却する.
+	// 記録された後に削除されたか, 間引かれたか, GC の候補になっていれば ErrNotOnMachine を返すので, 次の revision に進む.
+	Borrow(ctx context.Context, revisionID string) (Borrowed, error)
+}
+
+// Borrowed は, Borrow で借りた revision.
+type Borrowed struct {
+	Revision *apiv1alpha1.Revision
+	// Handle は, Return を呼ぶか, サーバが閉じられるまで使える. その後は ErrHandleClosed を返す.
+	// 対象範囲は Revision から始まる. 他の revision を読むために使い回さず, revision ごとに借りる. CreateItem で作る item は, Revision の item の出力になる.
+	// ジョブの対象は, この拡張機能の item の revision に限られる. Revision が他の item のものなら, OwnItems で探した item か, CreateItem で作った item を指定する.
+	Handle OpenHandle
+	// Return は, ハンドルを返却し, 貸し出したファイルと作業ディレクトリを削除する. 2 回目からは何もしない.
+	Return func()
 }
 
 // Progress は, 拡張機能がどこまで処理を終えたか.
@@ -48,4 +62,6 @@ type Recorded struct {
 	ItemKind   apiv1alpha1.ItemKind
 	// Extension は, item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item だけが持つ.
 	Extension string
+	// MadeBy は, item を出力として作った拡張機能の名前. 自身の出力を無視するために使う. 拡張機能が作った item だけが持つ.
+	MadeBy string
 }
