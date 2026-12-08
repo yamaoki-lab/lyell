@@ -32,40 +32,49 @@ func (h *blobHandler) get(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := h.blobs.Open(r.Context(), sum)
-	if errors.Is(err, fs.ErrNotExist) {
+	err = h.serve(w, r, sum, blobCacheControl)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
+	case err != nil:
 		h.internalError(w, r, err)
-		return
+	}
+}
+
+// serve は, blob の中身を返す. エラーを返す時は, 応答をまだ書いていない.
+func (h *blobHandler) serve(w http.ResponseWriter, r *http.Request, sum blobstore.Sum, cacheControl string) error {
+	f, err := h.blobs.Open(r.Context(), sum)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = f.Close() }()
+	rs, seekable := f.(io.ReadSeeker)
+	var size int64
+	if !seekable {
+		if size, err = h.blobs.Size(r.Context(), sum); err != nil {
+			return err
+		}
+	}
 
 	hdr := w.Header()
 	hdr.Set("Content-Type", "application/octet-stream")
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	hdr.Set("Cache-Control", blobCacheControl)
+	hdr.Set("Cache-Control", cacheControl)
 	hdr.Set("ETag", `"`+sum.String()+`"`)
 
-	if rs, ok := f.(io.ReadSeeker); ok {
+	if seekable {
 		// ServeContent は, 設定済みの ETag を使って If-None-Match と If-Range を処理し, Range に対応する.
 		http.ServeContent(w, r, "", time.Time{}, rs)
-		return
+		return nil
 	}
 	// Seek できない保存先では, Range をサポートせず, 全体を返す.
-	size, err := h.blobs.Size(r.Context(), sum)
-	if err != nil {
-		h.internalError(w, r, err)
-		return
-	}
 	hdr.Set("Content-Length", strconv.FormatInt(size, 10))
 	if r.Method == http.MethodHead {
-		return
+		return nil
 	}
 	// 送信の途中のエラーは, 応答のステータスを送信済みなので, 呼び出し側に伝える方法が無い.
 	_, _ = io.Copy(w, f)
+	return nil
 }
 
 // put は, リクエストの本文を blob として保存する. 新規作成時は 201, 既存の場合は 204 を返す. 本文の SHA-256 がパスと一致しなければ, 何も保存せずに 400 を返す.

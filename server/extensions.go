@@ -30,16 +30,29 @@ func registerExtensions(registrations []extension.Registration) (map[string]exte
 	return extensions, nil
 }
 
+// extension は, 登録された拡張機能を返す. 登録されていなければ FAILED_PRECONDITION を返す.
+func (s *itemService) extension(name string) (extension.Extension, error) {
+	if ext, ok := s.extensions[name]; ok {
+		return ext, nil
+	}
+	return nil, failedPrecondition("EXTENSION_NOT_REGISTERED", name, fmt.Errorf("拡張機能 %q は登録されていません", name))
+}
+
+// failedPrecondition は, 1 つの violation を持つ PreconditionFailure を付与した FAILED_PRECONDITION を返す.
+func failedPrecondition(violation, subject string, cause error) error {
+	err := connect.NewError(connect.CodeFailedPrecondition, cause)
+	detail, detailErr := connect.NewErrorDetail(&errdetails.PreconditionFailure{
+		Violations: []*errdetails.PreconditionFailure_Violation{{Type: violation, Subject: subject, Description: cause.Error()}},
+	})
+	if detailErr == nil {
+		err.AddDetail(detail)
+	}
+	return err
+}
+
 func (s *itemService) validateExtension(ctx context.Context, name string, rev itemstore.Revision) error {
-	ext, ok := s.extensions[name]
-	if !ok {
-		err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("拡張機能 %q は登録されていません", name))
-		detail, detailErr := connect.NewErrorDetail(&errdetails.PreconditionFailure{
-			Violations: []*errdetails.PreconditionFailure_Violation{{Type: "EXTENSION_NOT_REGISTERED", Subject: name}},
-		})
-		if detailErr == nil {
-			err.AddDetail(detail)
-		}
+	ext, err := s.extension(name)
+	if err != nil {
 		return err
 	}
 	input := revisionToProto(rev)
