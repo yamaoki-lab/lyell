@@ -103,6 +103,6 @@ type JobHandle interface {
 	CancelJob(key []byte) (Job, error)
 	// RetryJob は, JobBlocked のジョブを待機中に戻す.
 	RetryJob(key []byte) (Job, error)
-	// WaitJob は, ジョブが終わるか, JobBlocked になるまで待つ. 待つ側のジョブがコアを占有したままだと, 待たれるジョブを開始できないことがあるので, JobRequest の Handle では, 待たずに ErrWaitInJob を返す. 順番のある処理は, 前のジョブが作った item が記録された後に, 次のジョブを投入する.
+	// WaitJob は, ジョブが終わるか, JobBlocked になるまで待つ. 待つ側のジョブがコアを占有したままだと, 待たれるジョブを開始できないことがあるので, JobRequest の Handle と, RunJob に渡された context では, 待たずに ErrWaitInJob を返す. 順番のある処理は, 前のジョブが作った item が記録された後に, 次のジョブを投入する.
 	WaitJob(ctx context.Context, key []byte) (Job, error)
 }

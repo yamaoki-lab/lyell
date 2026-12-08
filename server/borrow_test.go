@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -33,16 +34,18 @@ type borrowServer struct {
 	reader extension.RecordedReader
 	db     string
 	jobs   chan string // 実行したジョブの対象
+	run    func(context.Context, extension.JobRequest) error
 }
 
 func startBorrowServer(t *testing.T) *borrowServer {
 	t.Helper()
 	dir := t.TempDir()
 	s := &borrowServer{db: filepath.Join(dir, "lyell.db"), jobs: make(chan string, 1)}
-	ext := borrowingExtension{newSubscribingExtension(), func(_ context.Context, req extension.JobRequest) error {
+	s.run = func(_ context.Context, req extension.JobRequest) error {
 		s.jobs <- req.RevisionID
 		return nil
-	}}
+	}
+	ext := borrowingExtension{newSubscribingExtension(), func(ctx context.Context, req extension.JobRequest) error { return s.run(ctx, req) }}
 	server, hs := startTestServerWithConfig(t, Config{DBPath: s.db, BlobDir: filepath.Join(dir, "blobs"), Extensions: []extension.Registration{{Name: contentExtension, Extension: ext}}})
 	s.Server, s.client, s.reader = server, apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL), ext.reader
 	return s
@@ -167,6 +170,35 @@ func TestBorrow_MissingRevision(t *testing.T) {
 	}
 	if len(s.loans.open) != 0 {
 		t.Errorf("残っている貸し出し = %d, want 0", len(s.loans.open))
+	}
+}
+
+// 借りたハンドルをジョブの中で使っても, 他のジョブを待てない.
+func TestBorrow_WaitInJob(t *testing.T) {
+	s := startBorrowServer(t)
+	created, err := s.client.CreateItem(t.Context(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: contentExtension}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := s.borrow(t, created.Msg.GetRevision())
+	defer b.Return()
+	s.run = func(ctx context.Context, req extension.JobRequest) error {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		// ジョブのハンドルは, 他の context でも断る.
+		other, cancelOther := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelOther()
+		if _, err := req.Handle.WaitJob(other, req.Key); !errors.Is(err, extension.ErrWaitInJob) {
+			t.Errorf("ジョブのハンドルの WaitJob() error = %v, want ErrWaitInJob", err)
+		}
+		_, err := b.Handle.WaitJob(ctx, []byte("key"))
+		return err
+	}
+	if _, err := b.Handle.SubmitJob(t.Context(), extension.JobSpec{Key: []byte("key"), RevisionID: b.Revision.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := b.Handle.WaitJob(t.Context(), []byte("key")); err != nil || !errors.Is(job.Err, extension.ErrWaitInJob) {
+		t.Errorf("ジョブの中の WaitJob() error = %v, %v, want ErrWaitInJob", job.Err, err)
 	}
 }
 
