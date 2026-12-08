@@ -48,7 +48,6 @@ check_generation() (
 	generated=$(mktemp -d "${TMPDIR:-/tmp}/lyell-check.XXXXXXXX")
 	trap 'rm -rf "$generated"' 0
 	trap 'exit 1' HUP INT TERM
-	mkdir "$generated/gen"
 	buf generate --output "$generated"
 	git diff --no-index --no-ext-diff -- gen "$generated/gen"
 )
