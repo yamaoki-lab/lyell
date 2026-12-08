@@ -9,11 +9,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/yamaoki-lab/lyell/extension"
 	childprocessv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1"
@@ -56,6 +56,7 @@ type Proxy struct {
 type child struct {
 	process Process
 	client  childprocessv1alpha1connect.ExtensionServiceClient
+	handles *handles
 	broken  atomic.Bool // 接続が切れた
 }
 
@@ -103,7 +104,7 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 		return nil, fmt.Errorf("子プロセスを起動できません: %w", err)
 	}
 	serve, call := process.Conns()
-	c := &child{process: process}
+	c := &child{process: process, handles: &handles{calls: make(map[string]any)}}
 	// 接続の切れた子プロセスは使えないので止め, 次の呼び出しで起動し直す.
 	watched := &watchedConn{Conn: call, closed: func() {
 		if !c.broken.Swap(true) {
@@ -111,8 +112,9 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 		}
 	}}
 	c.client = childprocessv1alpha1connect.NewExtensionServiceClient(childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout), childcontract.BaseURL)
-	// 子プロセスからの呼び出しは, まだ全て断る.
-	go childproc.ServeHTTP(serve, http.NotFoundHandler())
+	mux := http.NewServeMux()
+	mux.Handle(childprocessv1alpha1connect.NewHandleServiceHandler(c.handles))
+	go childproc.ServeHTTP(serve, mux)
 
 	// 起動を待つ他の呼び出しのため, この呼び出しがキャンセルされても続ける.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.StartTimeout)
@@ -163,7 +165,9 @@ func (p *Proxy) Validate(ctx context.Context, req extension.ValidateRequest) err
 	if err != nil {
 		return err
 	}
-	resp, err := c.client.Validate(ctx, connect.NewRequest(&childprocessv1alpha1.ValidateRequest{Revision: req.Revision}))
+	id, end := c.handles.lend(req.Handle)
+	defer end()
+	resp, err := c.client.Validate(ctx, connect.NewRequest(&childprocessv1alpha1.ValidateRequest{CallId: id, Revision: req.Revision}))
 	if err != nil {
 		return p.notResponding(ctx, err)
 	}
@@ -176,11 +180,13 @@ func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) 
 	if err != nil {
 		return err
 	}
+	id, end := c.handles.lend(req.Handle)
+	defer end()
 	records := make([]*childprocessv1alpha1.Record, len(req.Records))
 	for i, r := range req.Records {
-		records[i] = &childprocessv1alpha1.Record{Key: r.Key, RevisionId: r.RevisionID, MarkTime: timestamppb.New(r.MarkTime)}
+		records[i] = recordToProto(r)
 	}
-	resp, err := c.client.ReviewRecords(ctx, connect.NewRequest(&childprocessv1alpha1.ReviewRecordsRequest{Records: records}))
+	resp, err := c.client.ReviewRecords(ctx, connect.NewRequest(&childprocessv1alpha1.ReviewRecordsRequest{CallId: id, Records: records}))
 	if err != nil {
 		return p.notResponding(ctx, err)
 	}
@@ -193,10 +199,11 @@ func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.
 	if err != nil {
 		return extension.OpenResult{}, err
 	}
+	id, end := c.handles.lend(req.Handle)
 	streamCtx, cancel := context.WithCancel(ctx)
-	s := &openStream{finish: cancel}
+	s := &openStream{finish: sync.OnceFunc(func() { cancel(); end() })}
 	stream, err := c.client.Open(streamCtx, connect.NewRequest(&childprocessv1alpha1.OpenRequest{
-		Revision: req.Revision, HeadOnly: req.HeadOnly, DerivedFromHeads: req.DerivedFromHeads,
+		CallId: id, Revision: req.Revision, HeadOnly: req.HeadOnly, DerivedFromHeads: req.DerivedFromHeads,
 	}))
 	if err != nil {
 		s.finish()

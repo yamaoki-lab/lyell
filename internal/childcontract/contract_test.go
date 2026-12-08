@@ -25,6 +25,16 @@ func TestError_KeepsKnownErrors(t *testing.T) {
 	if got := EncodeError(nil); got != nil {
 		t.Errorf("EncodeError(nil) = %v", got)
 	}
+	// 理由が同じでも, 別のドメインの ErrorInfo はハンドルのエラーとして扱わない.
+	other := connect.NewError(connect.CodeUnknown, errors.New("別のサービスのエラー"))
+	if detail, err := connect.NewErrorDetail(&errdetails.ErrorInfo{Domain: "example.com", Reason: "OUT_OF_SCOPE"}); err != nil {
+		t.Fatal(err)
+	} else {
+		other.AddDetail(detail)
+	}
+	if got := DecodeError(other); errors.Is(got, extension.ErrOutOfScope) {
+		t.Errorf("別のドメインの ErrorInfo を戻したエラー = %v, want ErrOutOfScope 以外", got)
+	}
 }
 
 func TestDecodeError_KeepsUnrecognizedErrors(t *testing.T) {
