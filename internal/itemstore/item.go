@@ -145,7 +145,7 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 		return Item{}, err
 	}
 	// 外部キーの検査はここで行われるので, このエラーを無視すると, 書き込みに成功したと誤認したまま何も保存されない.
-	if err := tx.Commit(); err != nil {
+	if err := s.commitRecorded(tx); err != nil {
 		return Item{}, err
 	}
 	return Item{ID: itemID, Kind: n.Kind, Extension: n.Extension, Head: revID}, nil

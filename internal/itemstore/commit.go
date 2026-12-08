@@ -109,7 +109,7 @@ func (s *Store) CommitRevision(ctx context.Context, r NewRevision) (ID, error) {
 		return ID{}, err
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := s.commitRecorded(tx); err != nil {
 		return ID{}, err
 	}
 	return revID, nil
