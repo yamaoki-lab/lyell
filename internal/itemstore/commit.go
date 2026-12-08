@@ -181,7 +181,8 @@ func (s *Store) prepareRevision(ctx context.Context, r NewRevision, recording bo
 	}
 	syncBlob := false
 	if recording {
-		// From が指す blob の名前は, From を記録した時に永続化済み.
+		// From が指す blob の名前は, From を記録した時に永続化済みなので, 同じ blob なら同期を省く.
+		// これは, revision を記録する全ての経路が, 記録する前に blob の名前を永続化することを前提とする. インポートや転送のように placeBlob を通らない経路を足す時も, この前提を守る (#79).
 		var sameBlob bool
 		err := s.read.QueryRowContext(ctx, `
 SELECT EXISTS (SELECT 1 FROM revisions WHERE id = ? AND item_id = ? AND blob_sha256 = ?)`,
