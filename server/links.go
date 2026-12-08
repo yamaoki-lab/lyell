@@ -65,27 +65,37 @@ func parseLinkTarget(field string, target *apiv1alpha1.LinkTarget) (itemstore.Li
 	return out, nil
 }
 
+// addProtoLinks は, API の LinkType にある型のリンクを links に, それ以外の型のリンクを unknown_links に追加する.
 func addProtoLinks(rev *apiv1alpha1.Revision, links []itemstore.Link) {
 	for _, link := range links {
-		var typ apiv1alpha1.LinkType
-		for apiType, storeType := range linkTypes {
-			if storeType == link.Type {
-				typ = apiType
-				break
-			}
-		}
+		target := linkTargetToProto(link.Target)
+		typ := linkTypeToProto(link.Type)
 		if typ == apiv1alpha1.LinkType_LINK_TYPE_UNSPECIFIED {
+			rev.UnknownLinks = append(rev.UnknownLinks, &apiv1alpha1.UnknownLink{
+				TypeName: link.Type.Name, TypeMajor: int64(link.Type.Major), Target: target,
+			})
 			continue
-		}
-		target := &apiv1alpha1.LinkTarget{}
-		if link.Target.Item != (itemstore.ID{}) {
-			target.Id = &apiv1alpha1.LinkTarget_ItemId{ItemId: link.Target.Item.String()}
-		} else {
-			target.Id = &apiv1alpha1.LinkTarget_RevisionId{RevisionId: link.Target.Revision.String()}
 		}
 		if rev.Links == nil {
 			rev.Links = &apiv1alpha1.LinkList{}
 		}
 		rev.Links.Links = append(rev.Links.Links, &apiv1alpha1.Link{Type: typ, Target: target})
 	}
+}
+
+// linkTypeToProto は, API の LinkType に無い型なら LINK_TYPE_UNSPECIFIED を返す.
+func linkTypeToProto(t itemstore.LinkType) apiv1alpha1.LinkType {
+	for apiType, storeType := range linkTypes {
+		if storeType == t {
+			return apiType
+		}
+	}
+	return apiv1alpha1.LinkType_LINK_TYPE_UNSPECIFIED
+}
+
+func linkTargetToProto(target itemstore.LinkTarget) *apiv1alpha1.LinkTarget {
+	if target.Item != (itemstore.ID{}) {
+		return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_ItemId{ItemId: target.Item.String()}}
+	}
+	return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: target.Revision.String()}}
 }

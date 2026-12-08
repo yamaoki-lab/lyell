@@ -766,7 +766,7 @@ type CommitRevisionRequest struct {
 	ValidateOnly bool `protobuf:"varint,7,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
 	// links は, 最大128個の親以外のリンク. 未指定なら expected_head のリンクを引き継ぐ.
 	// 指定すると, この版が知っている型のリンクを置き換える. 空ならこの版が知っている型のリンクをすべて消す.
-	// 知らない型のリンクは, 引き継ぎが許されている型のみ, 指定の有無にかかわらず引き継ぐ.
+	// 知らない型のリンク (Revision.unknown_links) は指定できない. 引き継ぎが許されている型のみ, links の指定の有無にかかわらず引き継ぐ.
 	Links         *LinkList `protobuf:"bytes,8,opt,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -42,8 +42,10 @@ message Revision {
   repeated string parents = 3;
   // content は中身. 間引かれていれば存在しないが, 親は辿れる.
   RevisionContent content = 4;
-  // links は, この版が知っている型の親以外のリンク.
+  // links は, このサーバが知っている型の親以外のリンク. そのまま CommitRevisionRequest.links に指定できる. 知らない型のリンクは unknown_links で返す.
   LinkList links = 5;
+  // unknown_links は, このサーバが知らない型のリンク. 型の名前, major 番号, リンク先の順に並べる. クライアントは作成も変更もできない.
+  repeated UnknownLink unknown_links = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // RevisionContent は, revision の中身.
