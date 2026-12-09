@@ -78,6 +78,13 @@ func TestExtensionItemsReaching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 拡張機能が作った asset も, Kind を asset のまま返す.
+	madeAssetItem := newTestItem("made")
+	madeAssetItem.MadeBy, madeAssetItem.Links = "lyell.c", []Link{toRevision(asset.Head)}
+	madeAsset, err := s.CreateItem(ctx, madeAssetItem)
+	if err != nil {
+		t.Fatal(err)
+	}
 	viaRevision := create("lyell.a", toRevision(middle.Head))
 	middleByItem := create("lyell.b", toItem(asset.ID))
 	viaMiddleByItem := create("lyell.a", toRevision(middleByItem.Head))
@@ -115,7 +122,7 @@ func TestExtensionItemsReaching(t *testing.T) {
 		{"続き", "lyell.a", LinkTarget{Revision: asset.Head}, reaching[1].ID, 2, reaching[2:4]},
 		{"1 件ずつ", "lyell.a", LinkTarget{Revision: asset.Head}, reaching[0].ID, 1, reaching[1:2]},
 		{"他の拡張機能", "lyell.b", LinkTarget{Revision: asset.Head}, ID{}, 10, []Item{middle, made, middleByItem}},
-		{"作った item", "lyell.c", LinkTarget{Revision: asset.Head}, ID{}, 10, []Item{made}},
+		{"作った item", "lyell.c", LinkTarget{Revision: asset.Head}, ID{}, 10, []Item{made, madeAsset}},
 		{"リンクされていない target 自身", "lyell.a", LinkTarget{Revision: byRevision.Head}, ID{}, 10, nil},
 		{"循環して届く target 自身", "lyell.b", LinkTarget{Revision: middle.Head}, ID{}, 10, []Item{middle}},
 		{"このマシンに無い item", "lyell.a", LinkTarget{Item: absent}, ID{}, 10, []Item{byItem}},
