@@ -48,7 +48,10 @@ func (s *itemService) createItem(ctx context.Context, msg *apiv1alpha1.CreateIte
 		return nil, err
 	}
 	if madeBy != "" {
-		links = withSourceLinks(links, source)
+		// 加えたリンクも上限に数えないと, validate_only が成功した要求でも, 実際の作成が詳細の無いエラーで失敗する.
+		if links = withSourceLinks(links, source); len(links) > itemstore.MaxLinks {
+			return nil, tooManyLinks()
+		}
 	}
 	extensionName := msg.GetExtension()
 	sha := msg.GetContent().GetBlobSha256()
