@@ -19,13 +19,13 @@ type controlled struct {
 	finish  map[string]chan error
 }
 
-func (c *controlled) spec(key string, class Class, priority int) Spec {
+func (c *controlled) spec(key string, nice, cores int) Spec {
 	done := make(chan error, 1)
 	if c.finish == nil {
 		c.finish = make(map[string]chan error)
 	}
 	c.finish[key] = done
-	return Spec{Key: []byte(key), Class: class, Priority: priority, Run: func(ctx context.Context, _ func(float64, string)) error {
+	return Spec{Key: []byte(key), Nice: nice, Cores: cores, Run: func(ctx context.Context, _ func(float64, string)) error {
 		c.mu.Lock()
 		c.started = append(c.started, key)
 		c.mu.Unlock()
@@ -60,22 +60,27 @@ func wantState(t *testing.T, o Owner, key string, state State, reason string) {
 	}
 }
 
-func TestQueue_RunsByPriorityThenOrder(t *testing.T) {
+func TestQueue_RunsByNiceThenOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		defer q.Close()
 		o := q.Owner("a")
 		var c controlled
 		for _, s := range []struct {
-			key      string
-			priority int
-		}{{"first", 0}, {"low", 0}, {"low2", 0}, {"high", 2}, {"raised", 0}} {
-			submit(t, o, c.spec(s.key, Light, s.priority))
+			key        string
+			nice, want int
+		}{{"first", 0, 0}, {"normal", 0, 0}, {"normal2", 0, 0}, {"last", 100, 19}, {"urgent", -100, -20}, {"raised", 0, 0}} {
+			if j := submit(t, o, c.spec(s.key, s.nice, 0)); j.Nice != s.want || j.Cores != 1 {
+				t.Errorf("Submit(%s) = nice %d, %d コア, want %d, 1", s.key, j.Nice, j.Cores, s.want)
+			}
 		}
-		if j, err := o.SetPriority([]byte("raised"), 1); err != nil || j.Priority != 1 {
-			t.Errorf("SetPriority() = %v, %v, want 1", j, err)
+		if j, err := o.SetNice([]byte("raised"), -1); err != nil || j.Nice != -1 || j.State != StateWaiting {
+			t.Errorf("SetNice() = %v, %v, want -1 で待機中", j, err)
 		}
-		want := []string{"first", "high", "raised", "low", "low2"}
+		if j, err := o.SetNice([]byte("last"), 20); err != nil || j.Nice != 19 {
+			t.Errorf("SetNice(20) = %v, %v, want 19", j, err)
+		}
+		want := []string{"first", "urgent", "raised", "normal", "normal2", "last"}
 		for i, key := range want {
 			synctest.Wait()
 			if !slices.Equal(c.started, want[:i+1]) {
@@ -87,58 +92,157 @@ func TestQueue_RunsByPriorityThenOrder(t *testing.T) {
 	})
 }
 
-func TestQueue_LimitsEachClass(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{})
-		defer q.Close()
-		var c controlled
-		o := q.Owner("a")
-		q.SetLowPower(true)
-		for i := range 3 {
-			submit(t, o, c.spec(fmt.Sprintf("heavy%d", i), Heavy, 9))
-		}
-		for i := range 5 {
-			submit(t, o, c.spec(fmt.Sprintf("light%d", i), Light, 0))
-		}
-		count := func(class Class) (n int) {
-			synctest.Wait()
-			for _, j := range q.List(0, 100) {
-				if j.Class == class && j.State == StateRunning {
-					n++
+func TestQueue_KeepsCoresForAwaitedJobs(t *testing.T) {
+	for _, tt := range []struct{ cores, normal, awaited int }{
+		{1, 1, 0}, {2, 1, 1}, {4, 3, 1}, {7, 6, 1}, {8, 6, 2}, {0, 0, 0},
+	} {
+		t.Run(fmt.Sprint(tt.cores), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := New(Config{Cores: tt.cores})
+				defer q.Close()
+				if tt.cores == 0 {
+					if q.cores != runtime.NumCPU() {
+						t.Errorf("デフォルトの上限 = %d, want マシンのコア数 %d", q.cores, runtime.NumCPU())
+					}
+					return
 				}
+				o := q.Owner("a")
+				var c controlled
+				for i := range 10 {
+					submit(t, o, c.spec(fmt.Sprintf("normal%d", i), NiceAwaited+1, 1))
+				}
+				wantRunning(t, q, tt.normal)
+				for i := range 10 {
+					submit(t, o, c.spec(fmt.Sprintf("awaited%d", i), NiceAwaited, 1))
+				}
+				wantRunning(t, q, tt.normal+tt.awaited)
+			})
+		})
+	}
+}
+
+func wantRunning(t *testing.T, q *Queue, want int) {
+	t.Helper()
+	synctest.Wait()
+	n := 0
+	for _, j := range q.List(0, 100) {
+		if j.State == StateRunning {
+			n++
+		}
+	}
+	if n != want {
+		t.Errorf("実行中のジョブ = %d, want %d", n, want)
+	}
+}
+
+func TestQueue_FitsExpectedCores(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 8}) // 人が待つジョブ以外が使えるのは 6 コア
+		defer q.Close()
+		o := q.Owner("a")
+		var c controlled
+		submit(t, o, c.spec("four", 0, 4))
+		submit(t, o, c.spec("huge", 0, 100))
+		submit(t, o, c.spec("small", 0, 1))
+		// small は収まるが, 先に投入された huge を追い越さない.
+		wantState(t, o, "small", StateWaiting, "")
+		// 人が待つジョブは, 確保分も使う. 使ったコア数は, 他のジョブを開始できるかを決める合計にも入る.
+		submit(t, o, c.spec("awaited", NiceAwaited, 4))
+		wantState(t, o, "awaited", StateRunning, "")
+		c.finish["four"] <- nil
+		wantState(t, o, "huge", StateWaiting, "")
+		c.finish["awaited"] <- nil
+		wantState(t, o, "huge", StateRunning, "")
+		wantState(t, o, "small", StateWaiting, "")
+		// 実行中に nice 値を変えても, 占有するコア数は変わらない.
+		if _, err := o.SetNice([]byte("huge"), NiceAwaited); err != nil {
+			t.Error(err)
+		}
+		submit(t, o, c.spec("hugeAwaited", NiceAwaited, 100))
+		wantState(t, o, "hugeAwaited", StateWaiting, "")
+		c.finish["huge"] <- nil
+		wantState(t, o, "hugeAwaited", StateRunning, "")
+		c.finish["hugeAwaited"] <- nil
+		wantState(t, o, "small", StateRunning, "")
+		if q.held != 1 {
+			t.Errorf("占有しているコア = %d, want small の 1", q.held)
+		}
+	})
+}
+
+func TestQueue_CancelStartsHeldBackJobs(t *testing.T) {
+	for name, cancel := range map[string]func(*Queue, Owner, Job) (Job, error){
+		"オーナー": func(_ *Queue, o Owner, j Job) (Job, error) { return o.Cancel(j.Key) },
+		"ID":   func(q *Queue, _ Owner, j Job) (Job, error) { return q.Cancel(j.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := New(Config{Cores: 8}) // 人が待つジョブ以外が使えるのは 6 コア
+				defer q.Close()
+				o := q.Owner("a")
+				var c controlled
+				submit(t, o, c.spec("four", 0, 4))
+				large := submit(t, o, c.spec("large", 0, 4))
+				submit(t, o, c.spec("small", 0, 1))
+				wantState(t, o, "small", StateWaiting, "")
+				if _, err := cancel(q, o, large); err != nil {
+					t.Error(err)
+				}
+				wantState(t, o, "small", StateRunning, "")
+				wantState(t, o, "four", StateRunning, "")
+			})
+		})
+	}
+}
+
+func TestQueue_SetNiceStartsJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 4})
+		defer q.Close()
+		o := q.Owner("a")
+		var c controlled
+		start := func(key string, nice int) {
+			t.Helper()
+			wantState(t, o, key, StateWaiting, "")
+			if j, err := o.SetNice([]byte(key), nice); err != nil || j.State != StateRunning {
+				t.Errorf("SetNice(%s, %d) = %v, %v, want 実行中", key, nice, j, err)
 			}
-			return n
 		}
-		if h, l := count(Heavy), count(Light); h != 0 || l != 4 {
-			t.Errorf("省電力モードで実行中 = 重い %d, 軽い %d, want 0, 4", h, l)
-		}
-		q.SetLowPower(false)
-		if h, l := count(Heavy), count(Light); h != 1 || l != 4 {
-			t.Errorf("実行中 = 重い %d, 軽い %d, want 1, 4", h, l)
-		}
-		// 省電力モードにしても, 実行中のジョブは止めず, 次は開始しない.
 		q.SetLowPower(true)
-		wantState(t, o, "heavy0", StateRunning, "")
-		c.finish["heavy0"] <- nil
-		wantState(t, o, "heavy0", StateDone, "")
-		if h := count(Heavy); h != 0 {
-			t.Errorf("省電力モードで開始した重いジョブ = %d, want 0", h)
+		submit(t, o, c.spec("idle", NiceIdle, 1))
+		submit(t, o, c.spec("idle2", NiceIdle, 1))
+		submit(t, o, c.spec("normal", NiceIdle-1, 1))
+		wantState(t, o, "normal", StateRunning, "")
+		start("idle", NiceIdle-1) // 省電力モードの対象から外れる
+		wantState(t, o, "idle2", StateWaiting, "")
+		q.SetLowPower(false)
+		wantState(t, o, "idle2", StateRunning, "")
+		submit(t, o, c.spec("opened", 0, 1))
+		start("opened", NiceAwaited) // 確保分のコアを使う
+		// 省電力モードにしても, 実行中のジョブは止めず, 次は開始しない.
+		submit(t, o, c.spec("idle3", NiceIdle, 1))
+		q.SetLowPower(true)
+		wantState(t, o, "idle2", StateRunning, "")
+		for _, key := range []string{"idle", "idle2", "normal", "opened"} {
+			c.finish[key] <- nil
+			wantState(t, o, key, StateDone, "")
 		}
+		wantState(t, o, "idle3", StateWaiting, "")
 	})
 }
 
 func TestQueue_ReusesUnsettledKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		defer q.Close()
 		a, b := q.Owner("a"), q.Owner("b")
 		var c controlled
-		first := submit(t, a, c.spec("key", Light, 0))
-		last := submit(t, a, c.spec("other", Light, 0))
+		first := submit(t, a, c.spec("key", 0, 1))
+		last := submit(t, a, c.spec("other", 0, 1))
 		again := func(want string) {
 			t.Helper()
 			synctest.Wait()
-			if j, added, err := a.Submit(Spec{Key: []byte("key"), Run: c.spec("unused", Light, 0).Run}); err != nil || added || j.ID != want {
+			if j, added, err := a.Submit(Spec{Key: []byte("key"), Run: c.spec("unused", 0, 1).Run}); err != nil || added || j.ID != want {
 				t.Errorf("同じキーの Submit() = %v, %t, %v, want 既存の %s", j, added, err, want)
 			}
 		}
@@ -167,7 +271,7 @@ func TestQueue_ReusesUnsettledKey(t *testing.T) {
 		// 終わったジョブのキーを再投入すると, 位置を引き継いだ新しいジョブになる.
 		c.finish["key"] <- errors.New("壊れた入力")
 		wantState(t, a, "key", StateFailed, "壊れた入力")
-		second := submit(t, a, c.spec("key", Light, 0))
+		second := submit(t, a, c.spec("key", 0, 1))
 		list := q.List(0, 10)
 		if second.ID == first.ID || len(list) != 2 || list[0].ID != second.ID || list[1].ID != last.ID {
 			t.Errorf("List() = %v, want 置き換えたジョブ, other", list)
@@ -183,7 +287,7 @@ func TestQueue_ReusesUnsettledKey(t *testing.T) {
 
 func TestQueue_CancelAndWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		defer q.Close()
 		o := q.Owner("a")
 		release := make(chan struct{})
@@ -192,8 +296,8 @@ func TestQueue_CancelAndWait(t *testing.T) {
 			return ctx.Err()
 		}})
 		var c controlled
-		submit(t, o, c.spec("waiting", Light, 0))
-		submit(t, o, c.spec("blocked", Light, 0))
+		submit(t, o, c.spec("waiting", 0, 1))
+		submit(t, o, c.spec("blocked", 0, 1))
 		results := make(chan Job, 1)
 		go func() {
 			j, _ := o.Wait(t.Context(), []byte("stubborn"))
@@ -229,7 +333,7 @@ func TestQueue_CancelAndWait(t *testing.T) {
 		if _, err := q.Cancel("absent"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("無いジョブの Cancel() error = %v, want ErrNotFound", err)
 		}
-		submit(t, o, c.spec("long", Light, 0))
+		submit(t, o, c.spec("long", 0, 1))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := o.Wait(ctx, []byte("long")); !errors.Is(err, context.Canceled) {
@@ -240,7 +344,7 @@ func TestQueue_CancelAndWait(t *testing.T) {
 
 func TestQueue_AbnormalEndFreesSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		defer q.Close()
 		o := q.Owner("a")
 		submit(t, o, Spec{Key: []byte("panic"), Run: func(context.Context, func(float64, string)) error { panic("secret") }})
@@ -285,7 +389,7 @@ func TestQueue_ReportsProgress(t *testing.T) {
 
 func TestQueue_KeepsRecentSettledJobs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		defer q.Close()
 		o := q.Owner("a")
 		// 完了したジョブと失敗したジョブは, 互いを一覧から押し出さない.
@@ -304,12 +408,12 @@ func TestQueue_KeepsRecentSettledJobs(t *testing.T) {
 
 func TestQueue_CloseCancelsJobs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := New(Config{LightLimit: 1})
+		q := New(Config{Cores: 1})
 		o := q.Owner("a")
 		var c controlled
-		submit(t, o, c.spec("running", Light, 0))
+		submit(t, o, c.spec("running", 0, 1))
 		for i := range maxSettled + 10 {
-			submit(t, o, c.spec(fmt.Sprintf("waiting%d", i), Light, 0))
+			submit(t, o, c.spec(fmt.Sprintf("waiting%d", i), 0, 1))
 		}
 		synctest.Wait()
 		q.Close()
@@ -321,7 +425,7 @@ func TestQueue_CloseCancelsJobs(t *testing.T) {
 		if len(c.started) != 1 {
 			t.Errorf("開始したジョブ = %v, want running だけ", c.started)
 		}
-		if _, _, err := o.Submit(c.spec("late", Light, 0)); !errors.Is(err, ErrClosed) {
+		if _, _, err := o.Submit(c.spec("late", 0, 1)); !errors.Is(err, ErrClosed) {
 			t.Errorf("閉じた後の Submit() error = %v, want ErrClosed", err)
 		}
 	})

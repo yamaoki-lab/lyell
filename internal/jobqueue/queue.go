@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -22,15 +23,14 @@ import (
 // maxSettled は, 終わったジョブを一覧に残す数. 超えたら, 先に終わったものから除く. 多くのジョブが完了しても失敗とその理由が一覧に残るよう, 失敗したジョブは別に数える.
 const maxSettled = 256
 
-// Class は, ジョブの重さ. 重いジョブが軽いジョブを待たせないよう, 同時に実行する数の上限をクラスごとに持つ.
-type Class int
-
+// nice 値は, ジョブの急ぎの度合い. OS の nice と同じく, -20 から 19 までで, 小さいほど急ぐ. 0 は通常のジョブ.
 const (
-	// Light は, 短い時間で終わる処理.
-	Light Class = iota
-	// Heavy は, レンディションの生成等の重い処理. 省電力モードの間は開始しない.
-	Heavy
-	classCount
+	minNice = -20
+	maxNice = 19
+	// NiceAwaited 以下のジョブは, 開かれたばかりの動画の変換等, 人が待っているもの. 他のジョブには使わせないコアを使える.
+	NiceAwaited = -10
+	// NiceIdle 以上のジョブは, GC 等, 空いている時に実行すればよいもの. 省電力モードの間は開始しない.
+	NiceIdle = 10
 )
 
 // State は, ジョブの状態.
@@ -78,10 +78,12 @@ type RunFunc func(ctx context.Context, report func(progress float64, text string
 // Spec は, 投入するジョブの内容.
 type Spec struct {
 	// Key は, オーナーの終わっていないジョブの中で一意な値.
-	Key   []byte
-	Class Class
-	// Priority が大きいジョブから実行する. 同じなら投入した順.
-	Priority int
+	Key []byte
+	// Nice が小さいジョブから実行する. 同じなら投入した順. 範囲外なら, 最も近い端の値にする.
+	Nice int
+	// Cores は, 使うと見込まれるコア数. 1 未満なら 1. 使えるコア数を超えるジョブは, 使えるコアがすべて空いた時に開始する.
+	// 開始するかの判断だけに使い, 実際に使うコア数は制限しない.
+	Cores int
 	// Text は, 一覧に出す短いテキスト.
 	Text string
 	Run  RunFunc
@@ -89,13 +91,13 @@ type Spec struct {
 
 // Job は, ある時点のジョブのスナップショット.
 type Job struct {
-	ID       string
-	Owner    string
-	Key      []byte
-	Class    Class
-	Priority int
-	Text     string
-	State    State
+	ID    string
+	Owner string
+	Key   []byte
+	Nice  int
+	Cores int
+	Text  string
+	State State
 	// Err は, 実行不可か失敗の理由. オーナーが判別できるよう, エラーのまま持つ.
 	Err error
 	// Progress は, 0 から 1 までの進捗.
@@ -108,22 +110,23 @@ type job struct {
 	Job
 	run      RunFunc
 	sequence int64 // 投入した順
+	held     int   // 実行中に占有しているコア数
 	cancel   context.CancelFunc
 	stopped  chan struct{} // 終わるか, 実行不可になると閉じる
 }
 
 // Config は, New に渡す設定.
 type Config struct {
-	// LightLimit と HeavyLimit は, 同時に実行するジョブの数の上限. 1 未満なら 4 と 1.
-	LightLimit, HeavyLimit int
-	Logger                 *slog.Logger
+	// Cores は, 実行中のジョブが同時に使うコア数の上限. 1 未満なら, マシンのコア数.
+	Cores  int
+	Logger *slog.Logger
 }
 
 // Queue は, ジョブのキュー. 複数の goroutine から同時に使える.
 type Queue struct {
-	log    *slog.Logger
-	limits [classCount]int
-	wg     sync.WaitGroup
+	log   *slog.Logger
+	cores int // 同時に使うコア数の上限
+	wg    sync.WaitGroup
 
 	mu       sync.Mutex
 	closed   bool
@@ -131,18 +134,15 @@ type Queue struct {
 	jobs     []*job // Position の順
 	settled  []*job // 完了かキャンセルで終わった順
 	failed   []*job // 失敗した順
-	running  [classCount]int
+	held     int    // 実行中のジョブが占有しているコア数
 	next     int64
 }
 
 // New は, 空のキューを返す.
 func New(cfg Config) *Queue {
-	q := &Queue{log: cfg.Logger, limits: [classCount]int{Light: 4, Heavy: 1}}
-	if cfg.LightLimit > 0 {
-		q.limits[Light] = cfg.LightLimit
-	}
-	if cfg.HeavyLimit > 0 {
-		q.limits[Heavy] = cfg.HeavyLimit
+	q := &Queue{log: cfg.Logger, cores: cfg.Cores}
+	if q.cores < 1 {
+		q.cores = runtime.NumCPU()
 	}
 	if q.log == nil {
 		q.log = slog.New(slog.DiscardHandler)
@@ -150,7 +150,7 @@ func New(cfg Config) *Queue {
 	return q
 }
 
-// SetLowPower は, 省電力モードを切り替える. 有効な間は Heavy のジョブを開始しない. 実行中のジョブは止めない.
+// SetLowPower は, 省電力モードを切り替える. 有効な間は NiceIdle 以上のジョブを開始しない. 実行中のジョブは止めない.
 func (q *Queue) SetLowPower(on bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -171,13 +171,14 @@ func (q *Queue) List(after int64, limit int) []Job {
 	return list
 }
 
-// Cancel は, どのオーナーのジョブでも, ID で選んでキャンセルする. 終わったジョブでは何もしない.
+// Cancel は, どのオーナーのジョブでも, ID で選んでキャンセルする. 終わったジョブでは何もしない. 待機中のジョブをキャンセルすると, そのジョブが待たせていた後のジョブを開始する.
 func (q *Queue) Cancel(id string) (Job, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for _, j := range q.jobs {
 		if j.ID == id {
 			q.stop(j)
+			q.dispatch()
 			return j.Job, nil
 		}
 	}
@@ -234,29 +235,41 @@ func (q *Queue) remove(j *job) {
 	q.failed = slices.DeleteFunc(q.failed, same)
 }
 
-// dispatch は, 実行枠が空いている限り, 待機中のジョブを開始する.
+// usable は, nice 値が nice のジョブが使えるコア数を返す.
+// 開始したジョブは後から押しのけられないので, 次に人が待つジョブをすぐに開始できるよう, 上限の 4 分の 1 は他のジョブに使わせない.
+func (q *Queue) usable(nice int) int {
+	if nice <= NiceAwaited || q.cores == 1 {
+		return q.cores
+	}
+	return q.cores - max(q.cores/4, 1)
+}
+
+// dispatch は, コアが空いている限り, 待機中のジョブを開始する.
 func (q *Queue) dispatch() {
-	for class := range classCount {
-		for q.running[class] < q.limits[class] && (class != Heavy || !q.lowPower) {
-			var best *job
-			for _, j := range q.jobs {
-				if j.State == StateWaiting && j.Class == class &&
-					(best == nil || j.Priority > best.Priority || j.Priority == best.Priority && j.sequence < best.sequence) {
-					best = j
-				}
+	for {
+		var best *job
+		for _, j := range q.jobs {
+			if j.State == StateWaiting && (best == nil || j.Nice < best.Nice || j.Nice == best.Nice && j.sequence < best.sequence) {
+				best = j
 			}
-			if best == nil {
-				break
-			}
-			q.start(best)
 		}
+		if best == nil || q.lowPower && best.Nice >= NiceIdle {
+			return
+		}
+		usable := q.usable(best.Nice)
+		cores := min(best.Cores, usable)
+		// 多くのコアを使うジョブが後回しにされ続けないよう, 収まらなければ, 後のジョブも開始しない.
+		if cores > usable-q.held {
+			return
+		}
+		q.start(best, cores)
 	}
 }
 
-func (q *Queue) start(j *job) {
+func (q *Queue) start(j *job, cores int) {
 	ctx, cancel := context.WithCancel(context.Background())
-	j.State, j.Progress, j.cancel = StateRunning, 0, cancel
-	q.running[j.Class]++
+	j.State, j.Progress, j.cancel, j.held = StateRunning, 0, cancel, cores
+	q.held += cores
 	run := j.run
 	q.wg.Go(func() {
 		defer cancel()
@@ -276,7 +289,7 @@ func (q *Queue) start(j *job) {
 func (q *Queue) finish(ctx context.Context, j *job, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.running[j.Class]--
+	q.held -= j.held
 	var blocked *BlockedError
 	switch {
 	case err == nil:
@@ -327,8 +340,8 @@ func (o Owner) find(key []byte) (*job, error) {
 
 // Submit は, ジョブを投入する. 同じキーのジョブが終わっていなければ, 何も変えずにそのジョブを返し, added は false になる. 終わっていれば, 新しいジョブに置き換える.
 func (o Owner) Submit(spec Spec) (current Job, added bool, err error) {
-	if spec.Run == nil || spec.Class < 0 || spec.Class >= classCount {
-		return Job{}, false, errors.New("jobqueue: ジョブの処理が無いか, クラスが不正です")
+	if spec.Run == nil {
+		return Job{}, false, errors.New("jobqueue: ジョブの実行関数が指定されていません")
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -351,7 +364,7 @@ func (o Owner) Submit(spec Spec) (current Job, added bool, err error) {
 	}
 	j := &job{
 		Job: Job{
-			ID: id.String(), Owner: o.name, Key: bytes.Clone(spec.Key), Class: spec.Class, Priority: spec.Priority,
+			ID: id.String(), Owner: o.name, Key: bytes.Clone(spec.Key), Nice: clampNice(spec.Nice), Cores: max(spec.Cores, 1),
 			Text: spec.Text, State: StateWaiting, Position: position,
 		},
 		run: spec.Run, sequence: q.next, stopped: make(chan struct{}),
@@ -367,18 +380,22 @@ func (o Owner) Find(key []byte) (Job, error) {
 	return o.update(key, func(*job) error { return nil })
 }
 
-// SetPriority は, ジョブの優先度を変える. 実行中のジョブの順番には影響しない.
-func (o Owner) SetPriority(key []byte, priority int) (Job, error) {
+// SetNice は, ジョブの nice 値を変える. 待機中のジョブは, 変えたことで開始できるようになれば, すぐに開始する. 実行中のジョブが占有するコア数は変わらない.
+func (o Owner) SetNice(key []byte, nice int) (Job, error) {
 	return o.update(key, func(j *job) error {
-		j.Priority = priority
+		j.Nice = clampNice(nice)
+		o.q.dispatch()
 		return nil
 	})
 }
 
-// Cancel は, ジョブをキャンセルする. 実行中なら, 終わるのを待たずに戻る. 終わったジョブでは何もしない.
+func clampNice(nice int) int { return min(max(nice, minNice), maxNice) }
+
+// Cancel は, ジョブをキャンセルする. 実行中なら, 終わるのを待たずに戻る. 終わったジョブでは何もしない. 待機中のジョブをキャンセルすると, そのジョブが待たせていた後のジョブを開始する.
 func (o Owner) Cancel(key []byte) (Job, error) {
 	return o.update(key, func(j *job) error {
 		o.q.stop(j)
+		o.q.dispatch()
 		return nil
 	})
 }
