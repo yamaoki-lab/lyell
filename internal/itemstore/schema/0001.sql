@@ -133,3 +133,22 @@ CREATE TABLE extension_progress (
   extension TEXT NOT NULL PRIMARY KEY,                    -- 拡張機能の名前
   number    INTEGER NOT NULL CHECK (number >= 0)          -- 処理を終えた revisions.number
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE extension_records (
+  -- 拡張機能が, このマシンでどの出力の item を使うかの記録. 拡張機能とキーの組ごとに1行.
+  --
+  -- このテーブルはこのマシンだけに属する. 同期せず, どの revision の一部でもない. 出力は複数のマシンで作られることがあり, 出力の item が別のマシンへ運ばれるとも限らないため. 全てのマシンで同じ関係は revision_links に記録する.
+  -- 拡張機能ではなく Lyell が持つのは, アップグレード等で一時的に登録されていない拡張機能が, 再び登録された時に使っていた出力を知るため.
+  -- key は拡張機能が決め, Lyell は読まない. 長さの上限は Go の側で検査する.
+  -- revision を参照する行がある間は, その revision を削除できない. item を削除する時は, 先にその revision を参照する行を削除する.
+  -- WITHOUT ROWID: 行が小さく, 主キーでだけ引くため.
+  extension TEXT NOT NULL,
+  key       BLOB NOT NULL,
+  revision  BLOB NOT NULL REFERENCES revisions (id) CHECK (length(revision) = 16),
+  marked_at INTEGER NOT NULL,  -- 拡張機能が最後に使用中の印を付けた時刻. Unix ミリ秒 (UTC)
+  PRIMARY KEY (extension, key)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX extension_records_revision
+  -- revision を削除する時に, 参照する行を探すため.
+  ON extension_records (revision);

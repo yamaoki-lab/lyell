@@ -42,9 +42,13 @@ type OwnItemsRequest struct {
 
 // OpenHandle は, Open に貸し出すハンドル. 読み取りに加えて, 出力を item として保存できる. 対象範囲には, 開いている item も入る. そのため, 古い revision を開いた時も, その item の今の head を読める.
 //
-// 先に blob を, 次に item を書き込む. 途中で止まっても, どこからも参照されない blob が残るだけで済む.
+// blob, item, 記録の順に書き込む. 途中で止まっても, どこからも参照されない blob か, リンクから見つけられる item が残るだけで済む.
 type OpenHandle interface {
 	Handle
+	// RecordHandle の Record で読んだ記録の revision は, 対象範囲に入る.
+	RecordHandle
+	// SetRecord は, キー key の記録を, この拡張機能が作った item の revision を指すように書き, 使用中の印を付ける. 既にあれば置き換える.
+	SetRecord(ctx context.Context, key []byte, revisionID string) error
 	// WriteBlob は, data を最後まで読んで blob として保存し, CreateItem の blob_sha256 に渡す SHA-256 と, バイト数を返す. data の読み取りがエラーになれば, 何も保存しない.
 	WriteBlob(ctx context.Context, data io.Reader) (sha256 string, size int64, err error)
 	// CreateItem は, API の CreateItem と同じ検査をして, 出力の item を作る. Lyell は, 作った拡張機能の名前を item に記録し, 開いている item への derived_from と belongs_to のリンクを加える. 作った item は対象範囲に入る.
