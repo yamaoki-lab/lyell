@@ -29,6 +29,8 @@ func (open openingExtension) Open(ctx context.Context, req extension.OpenRequest
 	return open(ctx, req)
 }
 
+func (openingExtension) ReviewRecords(context.Context, extension.ReviewRequest) error { return nil }
+
 const contentExtension = "lyell.test"
 
 // startContentServer は, open で開く拡張機能を contentExtension として登録したサーバを起動する.

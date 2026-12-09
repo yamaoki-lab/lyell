@@ -28,3 +28,10 @@ type RecordHandle interface {
 	// DeleteRecord は, 記録を削除する. 出力の item は残る. 記録が無くても成功する.
 	DeleteRecord(ctx context.Context, key []byte) error
 }
+
+// ReviewRequest は, 長い間印の付いていない記録について, 使用中かを尋ねる.
+type ReviewRequest struct {
+	Records []Record
+	// Handle は, ReviewRecords が戻るまで使える.
+	Handle RecordHandle
+}

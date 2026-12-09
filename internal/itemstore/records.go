@@ -60,6 +60,12 @@ func (s *Store) ExtensionRecord(ctx context.Context, extension string, key []byt
 	return records[0], nil
 }
 
+// UnmarkedExtensionRecords は, before より前から印の付いていない extension の記録を, after より後のキーの順に最大 limit 件返す.
+func (s *Store) UnmarkedExtensionRecords(ctx context.Context, extension string, before time.Time, after []byte, limit int) ([]ExtensionRecord, error) {
+	// キーは空にならないので, 最初のページでは空のキーより後の全てを返す. nil は NULL になり, 何とも比べられない.
+	return s.extensionRecords(ctx, "extension = ? AND marked_at < ? AND key > ? ORDER BY key LIMIT ?", extension, before.UnixMilli(), append([]byte{}, after...), limit)
+}
+
 func (s *Store) extensionRecords(ctx context.Context, where string, args ...any) ([]ExtensionRecord, error) {
 	rows, err := s.read.QueryContext(ctx, "SELECT key, revision, marked_at FROM extension_records WHERE "+where, args...)
 	if err != nil {
@@ -104,4 +110,56 @@ func (s *Store) DeleteExtensionRecord(ctx context.Context, extension string, key
 
 func recordNotFound(extension string) error {
 	return fmt.Errorf("拡張機能 %q の記録: %w", extension, ErrNotFound)
+}
+
+// NoteExtensions は, 登録されている拡張機能の時刻を now にする. 登録されていないが, 記録か, 作った item がある拡張機能は, 初めて見つけた時だけ now にする.
+func (s *Store) NoteExtensions(ctx context.Context, registered []string, now time.Time) error {
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, name := range registered {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO extension_registrations (name, last_seen) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen", name, now.UnixMilli()); err != nil {
+			return err
+		}
+	}
+	// 記録は自身が作った item だけを指すので, 記録のある拡張機能は全て made_by に現れる.
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO extension_registrations (name, last_seen) SELECT DISTINCT made_by, ? FROM items WHERE made_by IS NOT NULL", now.UnixMilli()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AbsentExtension は, 長い間登録されていない拡張機能と, 片付けの候補になるものの数.
+type AbsentExtension struct {
+	Name     string
+	LastSeen time.Time
+	Records  int // このマシンの記録
+	Items    int // 作った item
+}
+
+// AbsentExtensions は, before より前から登録されておらず, 作った item が残っている拡張機能を, 名前の順に返す. 何も削除しない.
+func (s *Store) AbsentExtensions(ctx context.Context, before time.Time) ([]AbsentExtension, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT * FROM (
+			SELECT name, last_seen,
+				(SELECT count(*) FROM extension_records WHERE extension = name) AS records,
+				(SELECT count(*) FROM items WHERE made_by = name) AS made
+			FROM extension_registrations WHERE last_seen < ?
+		) WHERE made > 0 ORDER BY name`, before.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var absent []AbsentExtension
+	for rows.Next() {
+		var a AbsentExtension
+		var seen int64
+		if err := rows.Scan(&a.Name, &seen, &a.Records, &a.Items); err != nil {
+			return nil, err
+		}
+		a.LastSeen = time.UnixMilli(seen)
+		absent = append(absent, a)
+	}
+	return absent, rows.Err()
 }

@@ -31,6 +31,10 @@ CREATE INDEX items_kind_id
   -- item の一覧を kind で絞り込む際, テーブル全体をスキャンせず, 続きの位置から ID 順に取得するため.
   ON items (kind, id);
 
+CREATE INDEX items_made_by
+  -- 長い間登録されていない拡張機能が作った item を, テーブル全体を読まずに探すため. クライアントが作った item は含めない.
+  ON items (made_by) WHERE made_by IS NOT NULL;
+
 CREATE TABLE revisions (
   -- revision の記録.
   --
@@ -152,3 +156,11 @@ CREATE TABLE extension_records (
 CREATE INDEX extension_records_revision
   -- revision を削除する時に, 参照する行を探すため.
   ON extension_records (revision);
+
+CREATE TABLE extension_registrations (
+  -- 拡張機能が, このマシンで最後に登録されていた時刻. extension_records と同じく, このマシンだけに属する.
+  --
+  -- 登録されたことの無い拡張機能 (別のマシンから運ばれた item を作ったもの等) は, Lyell が最初に気付いた時刻から数える.
+  name       TEXT NOT NULL PRIMARY KEY,
+  last_seen  INTEGER NOT NULL  -- Unix ミリ秒 (UTC)
+) STRICT, WITHOUT ROWID;

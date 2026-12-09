@@ -29,6 +29,9 @@ type Extension interface {
 	Validate(context.Context, ValidateRequest) error
 	// Open は, revision の中身を読み取るストリームと, 応答のヘッダを返す. このマシンの状態のために開けない時は *UnavailableError を返す. それ以外のエラーは内部エラーになり, メッセージは API の呼び出し側に返されない.
 	Open(context.Context, OpenRequest) (OpenResult, error)
+	// ReviewRecords は, 長い間印の付いていない自身の記録について答える. 使用中の記録には印を付け, 不要な記録は削除する. どちらもしなかった記録は残り, 次の機会にもう一度尋ねられる.
+	// 記録を使わない拡張機能では呼ばれないので, nil を返せばよい.
+	ReviewRecords(context.Context, ReviewRequest) error
 }
 
 // Registration は, サーバ起動時に登録する拡張機能の名前と実装.
