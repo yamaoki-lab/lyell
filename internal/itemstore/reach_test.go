@@ -109,6 +109,7 @@ func TestExtensionItemsReaching(t *testing.T) {
 		{"item", "lyell.a", LinkTarget{Item: asset.ID}, ID{}, 10, reaching},
 		{"1 ページ目", "lyell.a", LinkTarget{Revision: asset.Head}, ID{}, 2, reaching[:2]},
 		{"続き", "lyell.a", LinkTarget{Revision: asset.Head}, reaching[1].ID, 2, reaching[2:4]},
+		{"1 件ずつ", "lyell.a", LinkTarget{Revision: asset.Head}, reaching[0].ID, 1, reaching[1:2]},
 		{"他の拡張機能", "lyell.b", LinkTarget{Revision: asset.Head}, ID{}, 10, []Item{middle, middleByItem}},
 		{"リンクされていない target 自身", "lyell.a", LinkTarget{Revision: byRevision.Head}, ID{}, 10, nil},
 		{"循環して届く target 自身", "lyell.b", LinkTarget{Revision: middle.Head}, ID{}, 10, []Item{middle}},

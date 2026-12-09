@@ -133,3 +133,39 @@ func TestMkdirAllDurable_RecordsDirBeforeCreatingIt(t *testing.T) {
 		t.Errorf("作成したディレクトリの数 = %d, want 2", created)
 	}
 }
+
+// まだ無い保存先に書き込む時は, 一時ディレクトリより先に保存先を作成し, 成功を返す前にその親ディレクトリを fsync する.
+func TestLocalStore_WriteCreatesRootDurably(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(s *LocalStore) error
+	}{
+		{"Put", func(s *LocalStore) error {
+			_, err := s.Put(context.Background(), sumOf("x"), strings.NewReader("x"))
+			return err
+		}},
+		{"Write", func(s *LocalStore) error {
+			return s.Write(context.Background(), strings.NewReader("x"), func() Sum { return sumOf("x") })
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "blobs")
+			var mu sync.Mutex
+			var synced []string
+			replaceSyncParentDir(t, func(dir string) error {
+				mu.Lock()
+				synced = append(synced, dir)
+				mu.Unlock()
+				return syncDir(dir)
+			})
+			if err := tt.write(NewLocalStore(root)); err != nil {
+				t.Fatalf("%s() error = %v, want nil", tt.name, err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Contains(synced, filepath.Dir(root)) {
+				t.Errorf("%s が成功を返すまでに fsync した親ディレクトリ = %v, want %s を含む", tt.name, synced, filepath.Dir(root))
+			}
+		})
+	}
+}

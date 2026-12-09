@@ -4,8 +4,10 @@ package childproc
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,7 +40,7 @@ func child(mode string) int {
 	case "child-report":
 		wd, _ := os.Getwd()
 		fmt.Printf("env=%v\nwd=%s\n", os.Environ(), wd)
-		fmt.Fprintf(os.Stderr, "stderr\n%s\n", strings.Repeat("x", maxLine+1))
+		fmt.Fprintf(os.Stderr, "stderr\n\n%s\n%s\nend\n", strings.Repeat("x", maxLine+1), strings.Repeat("y", maxLine))
 		return 3
 	case "child-grandchild", "child-orphan":
 		sleep := exec.Command("/bin/sleep", "60")
@@ -53,6 +55,16 @@ func child(mode string) int {
 		}
 		_, _ = fmt.Fprintln(conns.Call, sleep.Process.Pid)
 		time.Sleep(time.Minute)
+	case "child-escape":
+		// 別のセッションに移り, 標準出力を開いたままの孫プロセスを残して終わる.
+		sleep := exec.Command("/bin/sleep", "60")
+		sleep.Stdout, sleep.SysProcAttr = os.Stdout, &syscall.SysProcAttr{Setsid: true}
+		if err := sleep.Start(); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(conns.Call, sleep.Process.Pid)
+	case "child-exit":
 	case "child-parent":
 		// 孫を起動して, その PID を出力し, 強制終了されるのを待つ.
 		p, err := Start(Command{Path: os.Args[0], Args: []string{"child-wait"}})
@@ -137,27 +149,80 @@ func TestStart_ConnectsBothWays(t *testing.T) {
 
 func TestStart_PassesOnlyDeclared(t *testing.T) {
 	t.Setenv("LYELL_SECRET", "secret")
-	var lines []string
-	p := start(t, "child-report", func(line string) { lines = append(lines, line) }, "A=1")
-	waitDone(t, p)
 	wd, err := filepath.EvalSymlinks(os.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range lines {
-		if dir, ok := strings.CutPrefix(line, "wd="); ok {
-			if dir, err = filepath.EvalSymlinks(dir); err != nil {
-				t.Fatal(err)
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		// nil でも, Lyell の環境変数を引き継がない.
+		{"指定しない", nil, "env=[]"},
+		{"指定する", []string{"A=1"}, "env=[A=1]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var lines []string
+			p := start(t, "child-report", func(line string) { lines = append(lines, line) }, tt.env...)
+			waitDone(t, p)
+			for i, line := range lines {
+				if dir, ok := strings.CutPrefix(line, "wd="); ok {
+					if dir, err = filepath.EvalSymlinks(dir); err != nil {
+						t.Fatal(err)
+					}
+					lines[i] = "wd=" + dir
+				}
 			}
-			lines[i] = "wd=" + dir
-		}
+			// ちょうど maxLine バイトの行の後に, 空行を挟まない.
+			want := []string{tt.want, "wd=" + wd, "stderr", "", strings.Repeat("x", maxLine), "x", strings.Repeat("y", maxLine), "end"}
+			if !slices.Equal(lines, want) {
+				t.Errorf("出力 = %.60q, want %.60q", lines, want)
+			}
+			if p.Err() == nil || !strings.Contains(p.Err().Error(), "3") {
+				t.Errorf("Err() = %v, want 終了コード 3", p.Err())
+			}
+		})
 	}
-	want := []string{"env=[A=1]", "wd=" + wd, "stderr", strings.Repeat("x", maxLine), "x"}
-	if !slices.Equal(lines, want) {
-		t.Errorf("出力 = %.60q, want %.60q", lines, want)
+}
+
+// 子プロセスが終わると, 標準出力を開いたままの孫プロセスがいても, 読み取りを打ち切って Done を閉じる. 接続も閉じる.
+func TestProcess_DoneDespiteEscapedGrandchild(t *testing.T) {
+	p := start(t, "child-escape", nil)
+	pid := readPID(t, p)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	select {
+	case <-p.Done():
+	case <-time.After(outputDelay + 5*time.Second):
+		t.Fatal("孫プロセスが出力を開いている間, Done が閉じません")
 	}
-	if p.Err() == nil || !strings.Contains(p.Err().Error(), "3") {
-		t.Errorf("Err() = %v, want 終了コード 3", p.Err())
+	if _, err := p.Conns.Serve.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Done の後の Serve.Read() error = %v, want net.ErrClosed", err)
+	}
+	if _, err := p.Conns.Call.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Done の後の Call.Write() error = %v, want net.ErrClosed", err)
+	}
+}
+
+// openFiles は, このプロセスが開いているファイルディスクリプタの数を返す.
+func openFiles(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Skip(err)
+	}
+	return len(entries)
+}
+
+// 親は, 子プロセスに渡したファイルを閉じる. 残すと, 子プロセスが終わっても出力の終わりが届かず, 接続も漏れる.
+func TestStart_ClosesChildFiles(t *testing.T) {
+	// 最初の子プロセスで, ランタイムが一度だけ開くファイルを開かせておく.
+	waitDone(t, start(t, "child-exit", nil))
+	before := openFiles(t)
+	p := start(t, "child-exit", nil)
+	waitDone(t, p)
+	if got := openFiles(t); got != before {
+		t.Errorf("子プロセスが終わった後に開いているファイル = %d, want %d (起動前と同じ)", got, before)
 	}
 }
 
