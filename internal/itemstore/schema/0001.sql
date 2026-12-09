@@ -13,10 +13,12 @@ CREATE TABLE items (
   -- 外部キー (id, head) → revisions (item_id, id): head は自身の item の revision だけを参照できる. items と revisions は互いを参照するので, 検査はコミット時にまとめて行う (DEFERRABLE INITIALLY DEFERRED).
   -- 参照されている行の削除は, 既定のとおり拒否する. 連鎖して削除する (CASCADE) と, 誤って削除した時に祖先との繋がりが警告なく失われる.
   -- extension: 開かれた時に中身を用意する拡張機能の名前 (lyell.collection 等). kind と同じく item に属し, 作成後は変わらず, revision ではなく item と一緒に移る. kind が extension の item だけが持ち, 他は NULL. kind との組み合わせと形式の検査は Go の側で行う.
+  -- made_by: item を作った拡張機能の名前. 拡張機能が自身のハンドルで作った時にだけ値を持ち, クライアントが作った item では NULL. kind と同じく item に属し, 作成後は変わらず, item と一緒に移る. 拡張機能が削除してよい item を, 誰でも変えられる名前ではなく, この列で決める.
   -- WITHOUT ROWID: 行が小さいので, テーブル自体を主キーの順に格納する. 行番号と主キーのインデックスを二重に持たずに済む.
   id   BLOB NOT NULL PRIMARY KEY CHECK (length(id) = 16),  -- UUIDv7
   kind TEXT NOT NULL,                                       -- asset / extension. 作成後は変わらない. 値の検査は Go の側で行う (種類が増えた時にテーブルを作り直さずに済むように)
   extension TEXT,                                           -- 拡張機能の名前. 作成後は変わらない
+  made_by TEXT,                                             -- 作った拡張機能の名前. 作成後は変わらない
   head BLOB NOT NULL CHECK (length(head) = 16),
   FOREIGN KEY (id, head) REFERENCES revisions (item_id, id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
@@ -91,7 +93,7 @@ CREATE TABLE revision_links (
   -- revision からの型付きのリンク. 親も parent 型のリンクとして記録する. body には持たず, このテーブルが一次記録である.
   --
   -- リンク元は必ず revision. リンク先は, 特定の revision (target_revision) か, item (target_item. その時点の head, つまり "その item の最新版") のどちらか一方 (CHECK). parent 型は必ず revision を指す (CHECK).
-  -- 同じリンク元とリンク先の組に, 型ごとに1行ずつ, 複数の型を持てる (レンディションは作成元の revision に derived_from と belongs_to を持つ).
+  -- 同じリンク元とリンク先の組に, 型ごとに1行ずつ, 複数の型を持てる (レンディションは作成元の item に derived_from と belongs_to を持つ).
   -- リンク元は revisions への外部キーを持つ. 型は link_types への外部キーを持ち, 定義の無い型の行は書けない.
   -- リンク先は外部キーを持たない. derived_from のリンク先は一緒に転送されないので, このマシンに無いことがある. ID は UUIDv7 でマシン間で衝突しないので, 無いリンク先も, sync する相手にその ID で問い合わせられる.
   -- 親の順序の列は持たない. 親は2つまでで, 1つは同じ item の expected_head, もう1つは統合される側の item の revision なので, 読む時に同じ item の親を先にする (その中は ID 順). 3つ以上を許す時に順序の列を足し, 既存の行はこの規則で埋める.

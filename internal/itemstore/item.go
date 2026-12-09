@@ -49,7 +49,9 @@ type Item struct {
 	Kind Kind
 	// Extension は, 開かれた時に中身を用意する拡張機能の名前 (lyell.collection 等). Kind が KindExtension の時だけ値を持つ. Kind と同じく item に属し, 作成後は変更不可.
 	Extension string
-	Head      ID // 現在指している revision
+	// MadeBy は, この item を作った拡張機能の名前. クライアントが作った item では空. 作成後は変更不可.
+	MadeBy string
+	Head   ID // 現在指している revision
 }
 
 // Content は, revision の中身. 間引くと全て削除され, ID と一部のリンク (親を含む) だけが残る.
@@ -92,7 +94,9 @@ type NewItem struct {
 	Kind Kind
 	// Extension は, 中身を用意する拡張機能の名前. Kind が KindExtension の時は必須で, それ以外では空にする.
 	Extension string
-	Content   Content // 最初の revision の中身
+	// MadeBy は, 作る拡張機能の名前. 拡張機能のハンドルから作る時だけ指定する.
+	MadeBy  string
+	Content Content // 最初の revision の中身
 	// Data は, 中身のバイト列 (blob). KindExtension の item は blob を持たないので使用しない. SHA-256 が Content.Blob と一致しなければ, 何も記録しない. nil の場合は blob が保存済みであるとみなし, 存在しなければ ErrBlobNotFound を返す (API で, blob を RPC とは別に先に送った場合).
 	Data io.Reader
 	// PutOptions は, blob を書き込む時のオプション (保存先の指定等). 無ければ保存先の既定に従う.
@@ -130,7 +134,7 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 	defer func() { _ = tx.Rollback() }() // Commit 済みの場合は何も行わない
 
 	// items と revisions は互いを参照するが, 外部キーの検査はコミット時に行われるので, 挿入の順序は問わない.
-	if _, err := tx.ExecContext(ctx, "INSERT INTO items (id, kind, extension, head) VALUES (?, ?, ?, ?)", itemID[:], string(n.Kind), extensionColumn(n.Extension), revID[:]); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO items (id, kind, extension, made_by, head) VALUES (?, ?, ?, ?, ?)", itemID[:], string(n.Kind), extensionColumn(n.Extension), extensionColumn(n.MadeBy), revID[:]); err != nil {
 		return Item{}, err
 	}
 	if err := registerLinkTypes(ctx, tx, n.LinkTypes, true); err != nil {
@@ -146,7 +150,7 @@ func (s *Store) CreateItem(ctx context.Context, n NewItem) (Item, error) {
 	if err := s.commitRecorded(tx); err != nil {
 		return Item{}, err
 	}
-	return Item{ID: itemID, Kind: n.Kind, Extension: n.Extension, Head: revID}, nil
+	return Item{ID: itemID, Kind: n.Kind, Extension: n.Extension, MadeBy: n.MadeBy, Head: revID}, nil
 }
 
 // ValidateCreateItem は, CreateItem の入力を検証し, 最初の revision の中身を返す. ここではリンクを検証しない. hasBlob が false なら blob の検証を省略する. KindExtension の item は blob を持たないので, hasBlob によらず blob を検証しない.
@@ -204,7 +208,7 @@ func (s *Store) placeBlob(ctx context.Context, sum blobstore.Sum, data io.Reader
 	return size, nil
 }
 
-// extensionColumn は, items の extension の列に書く値を返す. 拡張機能の名前を持たない item では NULL にする.
+// extensionColumn は, items の extension と made_by の列に書く値を返す. 拡張機能の名前を持たない item では NULL にする.
 func extensionColumn(name string) any {
 	if name == "" {
 		return nil
@@ -232,18 +236,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 // Item は, id の item を返す. 存在しなければ ErrNotFound を返す.
 func (s *Store) Item(ctx context.Context, id ID) (Item, error) {
 	var (
-		kind      string
-		extension sql.NullString
-		head      []byte
+		kind              string
+		extension, madeBy sql.NullString
+		head              []byte
 	)
-	err := s.read.QueryRowContext(ctx, "SELECT kind, extension, head FROM items WHERE id = ?", id[:]).Scan(&kind, &extension, &head)
+	err := s.read.QueryRowContext(ctx, "SELECT kind, extension, made_by, head FROM items WHERE id = ?", id[:]).Scan(&kind, &extension, &madeBy, &head)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, fmt.Errorf("item %s: %w", id, ErrNotFound)
 	}
 	if err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, Kind: Kind(kind), Extension: extension.String}
+	item := Item{ID: id, Kind: Kind(kind), Extension: extension.String, MadeBy: madeBy.String}
 	if err := scanID(head, &item.Head); err != nil {
 		return Item{}, err
 	}

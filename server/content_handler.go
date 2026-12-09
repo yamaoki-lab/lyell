@@ -85,7 +85,7 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 		return
 	}
 	// ハンドルは, 拡張機能がストリームを閉じ終えるまで貸し出す.
-	lent := h.service.newHandle(item.Extension, rev)
+	lent := h.service.newOpenHandle(item.Extension, rev)
 	defer lent.close()
 	result, err := h.service.openExtension(ctx, item.Extension, rev, r.Method == http.MethodHead, lent)
 	if err != nil {
@@ -96,7 +96,7 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 }
 
 // openExtension は, 拡張機能に revision を開かせる. HEAD 以外では, 必ずストリームがある.
-func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent extension.Handle) (extension.OpenResult, error) {
+func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent extension.OpenHandle) (extension.OpenResult, error) {
 	ext, err := s.extension(name)
 	if err != nil {
 		return extension.OpenResult{}, err

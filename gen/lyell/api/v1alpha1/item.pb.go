@@ -86,7 +86,9 @@ type Item struct {
 	// head は, 現在指している revision の ID.
 	Head string `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
 	// extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item にのみ存在し, 作成時にのみ設定される.
-	Extension     string `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
+	Extension string `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
+	// made_by は, この item を作った拡張機能の名前. 拡張機能が別の item を開く時に作った出力にのみ存在し, 作成後は変わらない.
+	MadeBy        string `protobuf:"bytes,5,opt,name=made_by,json=madeBy,proto3" json:"made_by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -145,6 +147,13 @@ func (x *Item) GetHead() string {
 func (x *Item) GetExtension() string {
 	if x != nil {
 		return x.Extension
+	}
+	return ""
+}
+
+func (x *Item) GetMadeBy() string {
+	if x != nil {
+		return x.MadeBy
 	}
 	return ""
 }
@@ -346,12 +355,13 @@ var File_lyell_api_v1alpha1_item_proto protoreflect.FileDescriptor
 
 const file_lyell_api_v1alpha1_item_proto_rawDesc = "" +
 	"\n" +
-	"\x1dlyell/api/v1alpha1/item.proto\x12\x12lyell.api.v1alpha1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/link.proto\"z\n" +
+	"\x1dlyell/api/v1alpha1/item.proto\x12\x12lyell.api.v1alpha1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/link.proto\"\x99\x01\n" +
 	"\x04Item\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x120\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1c.lyell.api.v1alpha1.ItemKindR\x04kind\x12\x12\n" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1c\n" +
-	"\textension\x18\x04 \x01(\tR\textension\"\x8c\x02\n" +
+	"\textension\x18\x04 \x01(\tR\textension\x12\x1d\n" +
+	"\amade_by\x18\x05 \x01(\tB\x04\xe2A\x01\x03R\x06madeBy\"\x8c\x02\n" +
 	"\bRevision\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12\x18\n" +

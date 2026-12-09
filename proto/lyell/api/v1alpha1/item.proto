@@ -18,6 +18,8 @@ message Item {
   string head = 3;
   // extension は, 開かれた時に item の中身を用意する拡張機能の名前. ITEM_KIND_EXTENSION の item にのみ存在し, 作成時にのみ設定される.
   string extension = 4;
+  // made_by は, この item を作った拡張機能の名前. 拡張機能が別の item を開く時に作った出力にのみ存在し, 作成後は変わらない.
+  string made_by = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // ItemKind は item の種類.

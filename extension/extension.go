@@ -47,7 +47,7 @@ type ValidateRequest struct {
 type OpenRequest struct {
 	Revision *apiv1alpha1.Revision
 	HeadOnly bool
-	Handle   Handle
+	Handle   OpenHandle
 }
 
 // OpenResult は, 拡張機能が返すストリームと HTTP ヘッダの値.
