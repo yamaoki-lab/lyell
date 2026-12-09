@@ -38,6 +38,9 @@ func (e *Lease) Adopt(ctx context.Context, name string) (Sum, int64, error) {
 	if !info.Mode().IsRegular() {
 		return Sum{}, 0, fmt.Errorf("%q は通常のファイルではありません", name)
 	}
+	if err := checkSingleLink(info, name); err != nil {
+		return Sum{}, 0, err
+	}
 	if e.l.lender != nil {
 		return e.l.lender.AdoptFile(ctx, path)
 	}
@@ -76,6 +79,12 @@ func (s *LocalStore) AdoptFile(ctx context.Context, path string) (Sum, int64, er
 	if err := os.Rename(path, tmpPath); err != nil {
 		return Sum{}, 0, err
 	}
+	// 確かめてから移すまでの間に, ツールがリンクを作ったかもしれない. 移した後は, 作業ディレクトリから新しいリンクを作れない.
+	if info, err := os.Lstat(tmpPath); err != nil {
+		return Sum{}, 0, err
+	} else if err := checkSingleLink(info, path); err != nil {
+		return Sum{}, 0, err
+	}
 	sum, size, err := sealFile(tmpPath)
 	if err != nil {
 		return Sum{}, 0, err
@@ -84,6 +93,14 @@ func (s *LocalStore) AdoptFile(ctx context.Context, path string) (Sum, int64, er
 		return Sum{}, 0, err
 	}
 	return sum, size, nil
+}
+
+// checkSingleLink は, ファイルに他のハードリンクがあれば拒否する. 作業ディレクトリの外のファイルとハードリンクされたファイルを取り込むと, 外のファイルが読み取り専用になり, 外から書き換えると blob が壊れる.
+func checkSingleLink(info os.FileInfo, name string) error {
+	if linkCount(info) > 1 {
+		return fmt.Errorf("%q には他のハードリンクがあります", name)
+	}
+	return nil
 }
 
 // sealFile は, ファイルを読み取り専用にし, SHA-256 とバイト数を計算して fsync する.
