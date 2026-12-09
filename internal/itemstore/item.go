@@ -39,8 +39,6 @@ type Kind string
 const (
 	// KindAsset は, 中身 (blob) がバイト列そのものである item.
 	KindAsset Kind = "asset"
-	// KindCollection は, 中身 (blob) が, 他の item への参照の一覧である item.
-	KindCollection Kind = "collection"
 	// KindExtension は, 開かれた時に拡張機能が中身を用意する item. 別の item のレンディションや現在時刻のように, 保存したバイト列ではなく開いた時に作られる中身を表す. item は中身を用意する拡張機能の名前 (Item.Extension) を持ち, revision は blob を持たずに, その拡張機能だけが読むデータを body の extension_data に持つ. 開いた時に作られるバイト列は, マシンごとに異なりうるので revision には保存しない.
 	KindExtension Kind = "extension"
 )
@@ -398,7 +396,7 @@ func scanID(raw []byte, id *ID) error {
 
 func (k Kind) validate() error {
 	switch k {
-	case KindAsset, KindCollection, KindExtension:
+	case KindAsset, KindExtension:
 		return nil
 	}
 	return fmt.Errorf("%w: item 種別 %q は不明です", ErrInvalid, k)

@@ -15,7 +15,7 @@ CREATE TABLE items (
   -- extension: 開かれた時に中身を用意する拡張機能の名前 (lyell.collection 等). kind と同じく item に属し, 作成後は変わらず, revision ではなく item と一緒に移る. kind が extension の item だけが持ち, 他は NULL. kind との組み合わせと形式の検査は Go の側で行う.
   -- WITHOUT ROWID: 行が小さいので, テーブル自体を主キーの順に格納する. 行番号と主キーのインデックスを二重に持たずに済む.
   id   BLOB NOT NULL PRIMARY KEY CHECK (length(id) = 16),  -- UUIDv7
-  kind TEXT NOT NULL,                                       -- asset / collection / extension. 作成後は変わらない. 値の検査は Go の側で行う (種類が増えた時にテーブルを作り直さずに済むように)
+  kind TEXT NOT NULL,                                       -- asset / extension. 作成後は変わらない. 値の検査は Go の側で行う (種類が増えた時にテーブルを作り直さずに済むように)
   extension TEXT,                                           -- 拡張機能の名前. 作成後は変わらない
   head BLOB NOT NULL CHECK (length(head) = 16),
   FOREIGN KEY (id, head) REFERENCES revisions (item_id, id) DEFERRABLE INITIALLY DEFERRED

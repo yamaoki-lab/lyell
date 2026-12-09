@@ -167,6 +167,9 @@ message NameSuggestion {
 // INVALID_ARGUMENT には詳細情報として google.rpc.BadRequest (AIP-193) を付与する. field_violations の field はリクエスト内のフィールドのパス (例: content.blob_sha256, parents[1]. 添字は0から数える), reason は値の名前から接頭辞 FIELD_VIOLATION_REASON_ を除いたもの (例: ID_MALFORMED), description は日本語の説明.
 // クライアントは reason で理由を判別し, 独自のメッセージを表示できる.
 enum FieldViolationReason {
+  reserved 5;
+  reserved "FIELD_VIOLATION_REASON_KIND_UNSUPPORTED";
+
   // FIELD_VIOLATION_REASON_UNSPECIFIED は使用しない.
   FIELD_VIOLATION_REASON_UNSPECIFIED = 0;
   // FIELD_VIOLATION_REASON_ID_MALFORMED は, ID が応答で返す表記 (小文字でハイフン区切りの36文字) ではないこと. 空の場合も含む.
@@ -177,8 +180,6 @@ enum FieldViolationReason {
   FIELD_VIOLATION_REASON_KIND_UNSPECIFIED = 3;
   // FIELD_VIOLATION_REASON_KIND_UNKNOWN は, item の種類が ItemKind に存在しない値であること.
   FIELD_VIOLATION_REASON_KIND_UNKNOWN = 4;
-  // FIELD_VIOLATION_REASON_KIND_UNSUPPORTED は, CreateItem では item の種類が ItemKind に存在するが, まだ作成できないこと (ITEM_KIND_COLLECTION). CommitRevision では, item_id の item が collection で, まだ revision をコミットできないこと. field は item_id.
-  FIELD_VIOLATION_REASON_KIND_UNSUPPORTED = 5;
   // FIELD_VIOLATION_REASON_PARENTS_TOO_MANY は, parents の数が上限を超えていること.
   FIELD_VIOLATION_REASON_PARENTS_TOO_MANY = 6;
   // FIELD_VIOLATION_REASON_PARENTS_DUPLICATE は, 同じ親が2回以上指定されていること. field は2つ目の親を指す.
@@ -219,7 +220,7 @@ enum FieldViolationReason {
   FIELD_VIOLATION_REASON_FILTER_FIELD_UNSUPPORTED = 24;
   // FIELD_VIOLATION_REASON_FILTER_OPERATOR_UNSUPPORTED は, 使用できない演算子 (OR, NOT, != など) か, そのフィールドでは使えない演算子を指定していること. 比較か, 比較を AND で結合したもの以外の式も含む.
   FIELD_VIOLATION_REASON_FILTER_OPERATOR_UNSUPPORTED = 25;
-  // FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID は, 比較の値がフィールドに合わないこと. 型の合わない値, ITEM_KIND_ASSET, ITEM_KIND_COLLECTION, ITEM_KIND_EXTENSION 以外の item.kind, RFC 3339 の文字列でない時刻を含む.
+  // FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID は, 比較の値がフィールドに合わないこと. 型の合わない値, ITEM_KIND_ASSET, ITEM_KIND_EXTENSION 以外の item.kind, RFC 3339 の文字列でない時刻を含む.
   FIELD_VIOLATION_REASON_FILTER_VALUE_INVALID = 26;
   // FIELD_VIOLATION_REASON_FILTER_FIELD_REPEATED は, item.kind を2回以上指定していること.
   FIELD_VIOLATION_REASON_FILTER_FIELD_REPEATED = 27;

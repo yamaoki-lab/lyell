@@ -22,12 +22,13 @@ message Item {
 
 // ItemKind は item の種類.
 enum ItemKind {
+  reserved 2;
+  reserved "ITEM_KIND_COLLECTION";
+
   // ITEM_KIND_UNSPECIFIED は, 種類が指定されていないこと. 受け取った場合は拒否する.
   ITEM_KIND_UNSPECIFIED = 0;
   // ITEM_KIND_ASSET は, 中身 (blob) がバイト列そのものである item.
   ITEM_KIND_ASSET = 1;
-  // ITEM_KIND_COLLECTION は, 中身が, 他の item への参照の一覧である item. 一覧の形式が決まるまでは作成できない.
-  ITEM_KIND_COLLECTION = 2;
   // ITEM_KIND_EXTENSION は, 開かれた時に, extension で指定した拡張機能が中身を用意する item. blob を持たず, 拡張機能が読み取るデータを extension_data に持つ.
   ITEM_KIND_EXTENSION = 3;
 }
