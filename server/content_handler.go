@@ -84,7 +84,10 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 		h.fail(w, r, h.service.connectError(ctx, err))
 		return
 	}
-	result, err := h.service.openExtension(ctx, item.Extension, rev, r.Method == http.MethodHead)
+	// ハンドルは, 拡張機能がストリームを閉じ終えるまで貸し出す.
+	lent := h.service.newHandle(item.Extension, rev)
+	defer lent.close()
+	result, err := h.service.openExtension(ctx, item.Extension, rev, r.Method == http.MethodHead, lent)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -93,12 +96,12 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 }
 
 // openExtension は, 拡張機能に revision を開かせる. HEAD 以外では, 必ずストリームがある.
-func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool) (extension.OpenResult, error) {
+func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent extension.Handle) (extension.OpenResult, error) {
 	ext, err := s.extension(name)
 	if err != nil {
 		return extension.OpenResult{}, err
 	}
-	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly})
+	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly, Handle: lent})
 	if err == nil && result.Stream == nil && !headOnly {
 		err = fmt.Errorf("拡張機能 %q がストリームを返しませんでした", name)
 	}

@@ -60,7 +60,9 @@ func (s *itemService) validateExtension(ctx context.Context, name string, rev it
 	if rev.ItemID == (itemstore.ID{}) {
 		input.ItemId = ""
 	}
-	if err := ext.Validate(ctx, extension.ValidateRequest{Revision: input}); err != nil {
+	h := s.newHandle(name, rev)
+	defer h.close()
+	if err := ext.Validate(ctx, extension.ValidateRequest{Revision: input, Handle: h}); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return s.connectError(ctx, err)
 		}

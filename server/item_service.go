@@ -24,6 +24,7 @@ import (
 // itemService は, ItemService の実装. itemstore を呼び, Protobuf のメッセージとの変換, エラーコードの対応, 拡張機能の呼び出しを担う.
 type itemService struct {
 	items      *itemstore.Store
+	blobs      *blobstore.Store
 	log        *slog.Logger
 	extensions map[string]extension.Extension
 }
