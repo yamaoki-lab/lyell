@@ -40,7 +40,7 @@ func child(mode string) int {
 	case "child-report":
 		wd, _ := os.Getwd()
 		fmt.Printf("env=%v\nwd=%s\n", os.Environ(), wd)
-		fmt.Fprintf(os.Stderr, "stderr\n\n%s\n", strings.Repeat("x", maxLine+1))
+		fmt.Fprintf(os.Stderr, "stderr\n\n%s\n%s\nend\n", strings.Repeat("x", maxLine+1), strings.Repeat("y", maxLine))
 		return 3
 	case "child-grandchild", "child-orphan":
 		sleep := exec.Command("/bin/sleep", "60")
@@ -174,7 +174,8 @@ func TestStart_PassesOnlyDeclared(t *testing.T) {
 					lines[i] = "wd=" + dir
 				}
 			}
-			want := []string{tt.want, "wd=" + wd, "stderr", "", strings.Repeat("x", maxLine), "x"}
+			// ちょうど maxLine バイトの行の後に, 空行を挟まない.
+			want := []string{tt.want, "wd=" + wd, "stderr", "", strings.Repeat("x", maxLine), "x", strings.Repeat("y", maxLine), "end"}
 			if !slices.Equal(lines, want) {
 				t.Errorf("出力 = %.60q, want %.60q", lines, want)
 			}

@@ -113,11 +113,18 @@ func (p *Process) run(cmd *exec.Cmd, output *os.File, line func(string), started
 
 func readLines(output *os.File, line func(string)) {
 	r := bufio.NewReaderSize(output, maxLine)
+	split := false
 	for {
-		text, _, err := r.ReadLine()
+		text, isPrefix, err := r.ReadLine()
 		if err != nil {
 			return
 		}
+		// ちょうど maxLine バイトの行では, ReadLine が分割した後に空の続きを返すので, その空の続きは渡さない.
+		if split && !isPrefix && len(text) == 0 {
+			split = false
+			continue
+		}
+		split = isPrefix
 		if line != nil {
 			line(string(text))
 		}
