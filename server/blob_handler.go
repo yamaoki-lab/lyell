@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"io"
 	"io/fs"
@@ -32,7 +33,7 @@ func (h *blobHandler) get(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err = h.serve(w, r, sum, blobCacheControl)
+	err = h.serve(w, r, sum, "", "", blobCacheControl)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		http.NotFound(w, r)
@@ -41,8 +42,8 @@ func (h *blobHandler) get(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serve は, blob の中身を返す. エラーを返す時は, 応答をまだ書いていない.
-func (h *blobHandler) serve(w http.ResponseWriter, r *http.Request, sum blobstore.Sum, cacheControl string) error {
+// serve は, blob の中身を返す. contentType が空なら application/octet-stream にする. variant が空でなければ, ETag の SHA-256 の後に "." に続けて足す. エラーを返す時は, 応答をまだ書いていない.
+func (h *blobHandler) serve(w http.ResponseWriter, r *http.Request, sum blobstore.Sum, contentType, variant, cacheControl string) error {
 	f, err := h.blobs.Open(r.Context(), sum)
 	if err != nil {
 		return err
@@ -57,10 +58,14 @@ func (h *blobHandler) serve(w http.ResponseWriter, r *http.Request, sum blobstor
 	}
 
 	hdr := w.Header()
-	hdr.Set("Content-Type", "application/octet-stream")
+	hdr.Set("Content-Type", cmp.Or(contentType, "application/octet-stream"))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Cache-Control", cacheControl)
-	hdr.Set("ETag", `"`+sum.String()+`"`)
+	etag := sum.String()
+	if variant != "" {
+		etag += "." + variant
+	}
+	hdr.Set("ETag", `"`+etag+`"`)
 
 	if seekable {
 		// ServeContent は, 設定済みの ETag を使って If-None-Match と If-Range を処理し, Range に対応する.

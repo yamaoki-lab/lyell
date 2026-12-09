@@ -47,12 +47,19 @@ type ValidateRequest struct {
 type OpenRequest struct {
 	Revision *apiv1alpha1.Revision
 	HeadOnly bool
-	Handle   OpenHandle
+	// DerivedFromHeads は, Revision の derived_from のリンクのうち item を指すものについて, Open を呼ぶ前に1回だけ調べた head の revision の ID. キーは item の ID. このマシンに無い item は含まない. Handle の Read も同じ revision を返すので, 読んだ入力と, 出力の元として記録する入力が食い違わない.
+	DerivedFromHeads map[string]string
+	Handle           OpenHandle
 }
 
-// OpenResult は, 拡張機能が返すストリームと HTTP ヘッダの値.
+// OpenResult は, 拡張機能が返すストリームと HTTP ヘッダの値, または保存済みの出力.
 // HEAD では, ストリームがあっても読み取らずに閉じる. HEAD ではストリームが無くてもよい.
 type OpenResult struct {
+	// RevisionID は, Stream の代わりに返す出力で, この拡張機能が作った item の revision. Lyell が, 通常の revision と同じように開く. 出力が asset なら ContentType と ContentSecurityPolicy も使い, 拡張機能の item なら, その拡張機能が返す値を使う.
+	RevisionID string
+	// ETag は, Stream の中身を表す HTTP の ETag ("v1" や W/"v1" のように引用符を含める. コンマは使えない). 同じバイト列の時だけ同じ値にし, 意味だけが同じなら W/ を付ける. Lyell は同じバイト列であることを確かめない.
+	// 空でなければ, クライアントは中身を保存し, 毎回 ETag で確かめる. 空なら保存しない.
+	ETag string
 	// Stream は終わらなくてもよい. 読み取りが返るたびに, 中身をクライアントへ送る. io.Seeker も実装し, Seek に成功するなら, Range に応答する.
 	// クライアントが切断すると, 読み取りの途中でも別の goroutine から Close を呼ぶ. Close は, 待っている Read を終わらせなければならない.
 	Stream io.ReadCloser
