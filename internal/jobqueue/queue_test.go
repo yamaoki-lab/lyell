@@ -571,3 +571,26 @@ func TestQueue_ShowsRequestedCores(t *testing.T) {
 		}
 	})
 }
+
+// 返したジョブのキーを呼び出し側が書き換えても, キューの中のキーは変わらない.
+func TestQueue_ReturnedKeysAreCopies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 1})
+		defer q.Close()
+		o := q.Owner("a")
+		var c controlled
+		j := submit(t, o, c.spec("key", 0, 1))
+		submitAgain, _, _ := o.Submit(c.spec("key", 0, 1))
+		found, _ := o.Find([]byte("key"))
+		nice, _ := o.SetNice([]byte("key"), 0)
+		listed := q.List(0, 1)[0]
+		canceled, _ := q.Cancel(j.ID)
+		waited, _ := o.Wait(t.Context(), []byte("key"))
+		for name, got := range map[string]Job{"Submit": j, "同じキーの Submit": submitAgain, "Find": found, "SetNice": nice, "List": listed, "Cancel": canceled, "Wait": waited} {
+			got.Key[0] = 'K'
+			if _, err := o.Find([]byte("key")); err != nil {
+				t.Errorf("%s が返したキーを書き換えた後の Find() error = %v, want nil", name, err)
+			}
+		}
+	})
+}

@@ -115,6 +115,13 @@ type job struct {
 	stopped  chan struct{} // 終わるか, 実行不可になると閉じる
 }
 
+// snapshot は, 呼び出し側に返す Job. 呼び出し側が書き換えてもキューの中のキーが変わらないよう, キーを複製する. Err は作成後に書き換えないので, 共有したままにする.
+func (j *job) snapshot() Job {
+	s := j.Job
+	s.Key = bytes.Clone(s.Key)
+	return s
+}
+
 // Config は, New に渡す設定.
 type Config struct {
 	// Cores は, 実行中のジョブが同時に使うコア数の上限. 1 未満なら, マシンのコア数.
@@ -165,7 +172,7 @@ func (q *Queue) List(after int64, limit int) []Job {
 	var list []Job
 	for _, j := range q.jobs {
 		if j.Position > after && len(list) < limit {
-			list = append(list, j.Job)
+			list = append(list, j.snapshot())
 		}
 	}
 	return list
@@ -179,7 +186,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 		if j.ID == id {
 			q.stop(j)
 			q.dispatch()
-			return j.Job, nil
+			return j.snapshot(), nil
 		}
 	}
 	return Job{}, ErrNotFound
@@ -357,7 +364,7 @@ func (o Owner) Submit(spec Spec) (current Job, added bool, err error) {
 	position := q.next
 	if old, err := o.find(spec.Key); err == nil {
 		if !old.State.Settled() {
-			return old.Job, false, nil
+			return old.snapshot(), false, nil
 		}
 		position = old.Position
 		q.remove(old)
@@ -372,7 +379,7 @@ func (o Owner) Submit(spec Spec) (current Job, added bool, err error) {
 	at, _ := slices.BinarySearchFunc(q.jobs, position, func(j *job, p int64) int { return int(j.Position - p) })
 	q.jobs = slices.Insert(q.jobs, at, j)
 	q.dispatch()
-	return j.Job, true, nil
+	return j.snapshot(), true, nil
 }
 
 // Find は, キーのジョブを返す. 無ければ ErrNotFound を返す.
@@ -422,7 +429,7 @@ func (o Owner) update(key []byte, f func(*job) error) (Job, error) {
 	if err := f(j); err != nil {
 		return Job{}, err
 	}
-	return j.Job, nil
+	return j.snapshot(), nil
 }
 
 // Wait は, 呼んだ時点で指定されたキーのジョブが終わるか, 実行不可になるまで待ち, その状態を返す.
@@ -445,5 +452,5 @@ func (o Owner) Wait(ctx context.Context, key []byte) (Job, error) {
 			return Job{}, err
 		}
 	}
-	return j.Job, nil
+	return j.snapshot(), nil
 }
