@@ -139,22 +139,36 @@ func TestSubscribe_ReadsRecordedRevisions(t *testing.T) {
 	}
 }
 
-// fakeRecorded は, revision の数だけを持つ recordedStore. afterRead は, 読み取った直後に呼ばれる.
+// fakeRecorded は, revision の数だけを持つ recordedStore. RecordedAfter は limit 件までを返す. afterRead は, 読み取った直後に呼ばれる.
 type fakeRecorded struct {
 	recordedStore
 	count     int64
 	afterRead func()
 }
 
-func (f *fakeRecorded) RecordedAfter(_ context.Context, number int64, _ int) ([]itemstore.Recorded, error) {
+func (f *fakeRecorded) RecordedAfter(_ context.Context, number int64, limit int) ([]itemstore.Recorded, error) {
 	var list []itemstore.Recorded
-	for n := number + 1; n <= f.count; n++ {
+	for n := number + 1; n <= f.count && len(list) < limit; n++ {
 		list = append(list, itemstore.Recorded{Number: n})
 	}
 	if f.afterRead != nil {
 		f.afterRead()
 	}
 	return list, nil
+}
+
+// 1 ページは 1024 件で切れ, 最後の番号から次のページを読める. 件数は定数名ではなく数で確かめる (拡張機能から見える約束のため).
+func TestReadAfter_SplitsPages(t *testing.T) {
+	const size = 1024
+	r := &recordedReader{items: &fakeRecorded{count: size + 1}, signal: newRecordedSignal()}
+	page, err := r.ReadAfter(t.Context(), 0)
+	if err != nil || len(page) != size || page[len(page)-1].Number != size {
+		t.Fatalf("1 ページ目 = %d 件, %v, want %d 件 (最後の番号 %d)", len(page), err, size, size)
+	}
+	page, err = r.ReadAfter(t.Context(), page[len(page)-1].Number)
+	if err != nil || len(page) != 1 || page[0].Number != size+1 {
+		t.Errorf("2 ページ目 = %+v, %v, want 番号 %d の 1 件", page, err, size+1)
+	}
 }
 
 // 空だと確かめた直後に記録されても, 取りこぼさない.
