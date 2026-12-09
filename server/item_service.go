@@ -30,18 +30,30 @@ type itemService struct {
 }
 
 func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1alpha1.CreateItemRequest]) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {
-	kind, err := parseKind(req.Msg.GetKind())
-	if err != nil {
-		return nil, invalidArgument("kind", err)
-	}
-	links, err := parseLinks(req.Msg.GetLinks(), itemstore.ID{})
+	resp, err := s.createItem(ctx, req.Msg, "", itemstore.ID{})
 	if err != nil {
 		return nil, err
 	}
-	extensionName := req.Msg.GetExtension()
-	sha := req.Msg.GetContent().GetBlobSha256()
+	return connect.NewResponse(resp), nil
+}
+
+// createItem は, item を作る. madeBy が空でなければ, その拡張機能が item source を開く時に作る出力とし, source へのリンクを加える.
+func (s *itemService) createItem(ctx context.Context, msg *apiv1alpha1.CreateItemRequest, madeBy string, source itemstore.ID) (*apiv1alpha1.CreateItemResponse, error) {
+	kind, err := parseKind(msg.GetKind())
+	if err != nil {
+		return nil, invalidArgument("kind", err)
+	}
+	links, err := parseLinks(msg.GetLinks(), itemstore.ID{})
+	if err != nil {
+		return nil, err
+	}
+	if madeBy != "" {
+		links = withSourceLinks(links, source)
+	}
+	extensionName := msg.GetExtension()
+	sha := msg.GetContent().GetBlobSha256()
 	hasBlob := sha != ""
-	data := req.Msg.GetContent().GetExtensionData()
+	data := msg.GetContent().GetExtensionData()
 	if kind == itemstore.KindExtension {
 		if extensionName == "" {
 			return nil, invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_REQUIRED, errors.New("拡張機能の名前が指定されていません")))
@@ -58,13 +70,13 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 		}
 	}
 	var sum blobstore.Sum
-	if kind == itemstore.KindAsset && (hasBlob || !req.Msg.GetValidateOnly()) {
+	if kind == itemstore.KindAsset && (hasBlob || !msg.GetValidateOnly()) {
 		sum, err = parseSum(sha)
 		if err != nil {
 			return nil, invalidArgument("content.blob_sha256", err)
 		}
 	}
-	name, err := checkName(req.Msg.GetContent().GetName())
+	name, err := checkName(msg.GetContent().GetName())
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +85,7 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 		return nil, s.connectError(ctx, err)
 	}
 	content := newContent(ctx, sum, body)
-	if req.Msg.GetValidateOnly() || kind == itemstore.KindExtension {
+	if msg.GetValidateOnly() || kind == itemstore.KindExtension {
 		content, err = s.items.ValidateCreateItem(ctx, kind, extensionName, content, hasBlob)
 		if err != nil {
 			return nil, s.connectError(ctx, err)
@@ -84,18 +96,16 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 			return nil, err
 		}
 	}
-	if req.Msg.GetValidateOnly() {
-		item := itemToProto(itemstore.Item{Kind: kind, Extension: extensionName})
+	if msg.GetValidateOnly() {
+		item := itemToProto(itemstore.Item{Kind: kind, Extension: extensionName, MadeBy: madeBy})
 		item.Id, item.Head = "", ""
 		preview := contentToProto(&content)
 		preview.CreateTime = nil
 		revision := &apiv1alpha1.Revision{Content: preview}
 		addProtoLinks(revision, links)
-		return connect.NewResponse(&apiv1alpha1.CreateItemResponse{
-			Item: item, Revision: revision,
-		}), nil
+		return &apiv1alpha1.CreateItemResponse{Item: item, Revision: revision}, nil
 	}
-	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Extension: extensionName, Content: content, Links: links})
+	item, err := s.items.CreateItem(ctx, itemstore.NewItem{Kind: kind, Extension: extensionName, MadeBy: madeBy, Content: content, Links: links})
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
@@ -103,7 +113,7 @@ func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1
 	if err != nil {
 		return nil, s.connectError(ctx, err)
 	}
-	return connect.NewResponse(&apiv1alpha1.CreateItemResponse{Item: itemToProto(item), Revision: revisionToProto(rev)}), nil
+	return &apiv1alpha1.CreateItemResponse{Item: itemToProto(item), Revision: revisionToProto(rev)}, nil
 }
 
 func (s *itemService) GetItem(ctx context.Context, req *connect.Request[apiv1alpha1.GetItemRequest]) (*connect.Response[apiv1alpha1.GetItemResponse], error) {
@@ -424,7 +434,7 @@ func parseKind(k apiv1alpha1.ItemKind) (itemstore.Kind, error) {
 }
 
 func itemToProto(item itemstore.Item) *apiv1alpha1.Item {
-	return &apiv1alpha1.Item{Id: item.ID.String(), Kind: kindToProto(item.Kind), Head: item.Head.String(), Extension: item.Extension}
+	return &apiv1alpha1.Item{Id: item.ID.String(), Kind: kindToProto(item.Kind), Head: item.Head.String(), Extension: item.Extension, MadeBy: item.MadeBy}
 }
 
 func kindToProto(kind itemstore.Kind) apiv1alpha1.ItemKind {

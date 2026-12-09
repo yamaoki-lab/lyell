@@ -85,7 +85,7 @@ func (s *Store) ListItems(ctx context.Context, o ListOptions) (ItemList, error) 
 		" ORDER BY items.id " + order + " LIMIT ?"
 	// 1件多く読み, 続きがあるかを判定する.
 	args = append(args, o.Limit+1)
-	list.Entries, err = scanEntries(ctx, tx, "SELECT items.id, items.kind, items.extension, items.head, "+contentColumnList+page, args)
+	list.Entries, err = scanEntries(ctx, tx, "SELECT items.id, items.kind, items.extension, items.made_by, items.head, "+contentColumnList+page, args)
 	if err != nil {
 		return ItemList{}, err
 	}
@@ -225,17 +225,18 @@ func scanEntries(ctx context.Context, tx *sql.Tx, query string, args []any) ([]I
 	var entries []ItemEntry
 	for rows.Next() {
 		var (
-			id, head  []byte
-			kind      string
-			extension sql.NullString
-			cols      contentColumns
+			id, head          []byte
+			kind              string
+			extension, madeBy sql.NullString
+			cols              contentColumns
 		)
-		if err := rows.Scan(append([]any{&id, &kind, &extension, &head}, cols.dest()...)...); err != nil {
+		if err := rows.Scan(append([]any{&id, &kind, &extension, &madeBy, &head}, cols.dest()...)...); err != nil {
 			return nil, err
 		}
 		var e ItemEntry
 		e.Item.Kind = Kind(kind)
 		e.Item.Extension = extension.String
+		e.Item.MadeBy = madeBy.String
 		if err := scanID(id, &e.Item.ID); err != nil {
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package itemstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -21,7 +22,7 @@ func (s *Store) Protected(ctx context.Context, id ID) (bool, error) {
 	return protected, err
 }
 
-// ExtensionItemsReaching は, 拡張機能 extension の item のうち, head から親以外のリンクを辿って target に届くものを, after より後の ID 順に最大 limit 件返す. item へのリンクは, その item の head に届く. target が item なら, その head に届くものも返す. target 自身は, 循環して届く時だけ含む. limit は1以上.
+// ExtensionItemsReaching は, 拡張機能 extension の item と, extension が作った item のうち, head から親以外のリンクを辿って target に届くものを, after より後の ID 順に最大 limit 件返す. item へのリンクは, その item の head に届く. target が item なら, その head に届くものも返す. target 自身は, 循環して届く時だけ含む. limit は1以上.
 func (s *Store) ExtensionItemsReaching(ctx context.Context, extension string, target LinkTarget, after ID, limit int) ([]Item, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
@@ -44,8 +45,8 @@ func (s *Store) ExtensionItemsReaching(ctx context.Context, extension string, ta
 			JOIN items ON items.head = source.id
 			JOIN revision_links l ON l.target_item = items.id
 		)
-		SELECT items.id, items.head FROM source JOIN items ON items.head = source.id
-		WHERE items.extension = ?5 AND items.id > ?6 ORDER BY items.id LIMIT ?7`,
+		SELECT items.id, items.kind, items.extension, items.made_by, items.head FROM source JOIN items ON items.head = source.id
+		WHERE (items.extension = ?5 OR items.made_by = ?5) AND items.id > ?6 ORDER BY items.id LIMIT ?7`,
 		idColumn(target.Revision), idColumn(target.Item), LinkParent.Name, LinkParent.Major, extension, after[:], limit)
 	if err != nil {
 		return nil, err
@@ -53,11 +54,13 @@ func (s *Store) ExtensionItemsReaching(ctx context.Context, extension string, ta
 	defer func() { _ = rows.Close() }()
 	var items []Item
 	for rows.Next() {
-		item := Item{Kind: KindExtension, Extension: extension}
 		var id, head []byte
-		if err := rows.Scan(&id, &head); err != nil {
+		var kind string
+		var name, madeBy sql.NullString
+		if err := rows.Scan(&id, &kind, &name, &madeBy, &head); err != nil {
 			return nil, err
 		}
+		item := Item{Kind: Kind(kind), Extension: name.String, MadeBy: madeBy.String}
 		if err := scanID(id, &item.ID); err != nil {
 			return nil, err
 		}

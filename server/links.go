@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
@@ -98,4 +99,16 @@ func linkTargetToProto(target itemstore.LinkTarget) *apiv1alpha1.LinkTarget {
 		return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_ItemId{ItemId: target.Item.String()}}
 	}
 	return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: target.Revision.String()}}
+}
+
+// withSourceLinks は, 出力から元の item へのリンクのうち, 拡張機能が指定しなかったものを加える. belongs_to により, 出力は元の item と一緒に削除される.
+func withSourceLinks(links []itemstore.Link, source itemstore.ID) []itemstore.Link {
+	for _, typ := range []itemstore.LinkType{itemstore.LinkDerivedFrom, itemstore.LinkBelongsTo} {
+		link := itemstore.Link{Type: typ, Target: itemstore.LinkTarget{Item: source}}
+		if !slices.Contains(links, link) {
+			links = append(links, link)
+		}
+	}
+	itemstore.SortLinks(links)
+	return links
 }
