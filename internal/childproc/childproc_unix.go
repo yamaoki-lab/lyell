@@ -58,7 +58,8 @@ func fileConn(fd int) (net.Conn, error) {
 
 // Inherit は, Start で起動された子プロセス側で, 親との接続を返す. 1回だけ呼べる.
 func Inherit() (Conns, error) {
-	// 子プロセスがさらに起動するプロセスには渡さない.
+	// 子プロセスがさらに起動するプロセスには渡さない. fileConn が元の fd を閉じるが,
+	// 閉じるまでの間に別の goroutine がプロセスを起動した場合に備える.
 	syscall.CloseOnExec(childServeFD)
 	syscall.CloseOnExec(childCallFD)
 	serve, err := fileConn(childServeFD)

@@ -1,6 +1,9 @@
 package childproc
 
 import (
+	"os"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -14,4 +17,20 @@ func TestStart_DiesWithParent(t *testing.T) {
 	}
 	p.Stop()
 	wantGone(t, pid)
+}
+
+// 子プロセスがさらに起動するプロセスには, 親との接続を渡さない.
+func TestInherit_KeepsConnsFromGrandchildren(t *testing.T) {
+	p := start(t, "child-grandchild", nil)
+	pid := readPID(t, p)
+	dir := "/proc/" + strconv.Itoa(pid) + "/fd"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if target, _ := os.Readlink(dir + "/" + e.Name()); strings.HasPrefix(target, "socket:") {
+			t.Errorf("孫プロセスのファイルディスクリプタ %s が接続 (%s) です", e.Name(), target)
+		}
+	}
 }
