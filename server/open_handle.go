@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
@@ -12,13 +13,18 @@ import (
 // openHandle は, extension.OpenHandle の実装.
 type openHandle struct {
 	*handle
+	recordHandle
 	service *itemService
 	source  itemstore.ID // 開いている item
 }
 
 // newOpenHandle は, rev を開く拡張機能に貸し出すハンドルを返す.
 func (s *itemService) newOpenHandle(extensionName string, rev itemstore.Revision) *openHandle {
-	h := &openHandle{handle: s.newHandle(extensionName, rev), service: s, source: rev.ItemID}
+	lease := s.newHandle(extensionName, rev)
+	h := &openHandle{
+		handle: lease, recordHandle: recordHandle{extension: extensionName, items: s.items, lease: lease},
+		service: s, source: rev.ItemID,
+	}
 	// 出力は item にリンクするので, OwnItems で探せるようにする.
 	h.scope[itemstore.LinkTarget{Item: rev.ItemID}] = true
 	return h
@@ -48,7 +54,7 @@ func (h *openHandle) CreateItem(ctx context.Context, req *apiv1alpha1.CreateItem
 	if err := h.checkOpen(); err != nil {
 		return nil, err
 	}
-	resp, err := h.service.createItem(ctx, req, h.extension, h.source)
+	resp, err := h.service.createItem(ctx, req, h.handle.extension, h.source)
 	if err != nil || req.GetValidateOnly() {
 		return resp, err
 	}
@@ -65,4 +71,31 @@ func (h *openHandle) CreateItem(ctx context.Context, req *apiv1alpha1.CreateItem
 	h.scope[itemstore.LinkTarget{Item: item}] = true
 	h.scope[itemstore.LinkTarget{Revision: head}] = true
 	return resp, nil
+}
+
+func (h *openHandle) SetRecord(ctx context.Context, key []byte, revisionID string) error {
+	if err := h.checkOpen(); err != nil {
+		return err
+	}
+	id, err := parseID(revisionID)
+	if err != nil {
+		return err
+	}
+	return notOnMachine(h.service.items.SetExtensionRecord(ctx, h.handle.extension, key, id, time.Now()))
+}
+
+// Record は, 記録の revision を対象範囲に加える.
+func (h *openHandle) Record(ctx context.Context, key []byte) (extension.Record, error) {
+	record, err := h.recordHandle.Record(ctx, key)
+	if err != nil {
+		return extension.Record{}, err
+	}
+	id, err := parseID(record.RevisionID)
+	if err != nil {
+		return extension.Record{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.scope[itemstore.LinkTarget{Revision: id}] = true
+	return record, nil
 }
