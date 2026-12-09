@@ -34,7 +34,7 @@ func TestHandle(t *testing.T) {
 	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
 	asset := createItem(t, s, c, "input").GetRevision()
 	outside := createItem(t, s, c, "outside").GetRevision()
-	missing := uuid.NewString()
+	missing, missingItem := uuid.NewString(), uuid.NewString()
 	create := func(links ...*apiv1alpha1.Link) *apiv1alpha1.Revision {
 		t.Helper()
 		resp, err := c.CreateItem(ctx, connect.NewRequest(&apiv1alpha1.CreateItemRequest{
@@ -45,7 +45,7 @@ func TestHandle(t *testing.T) {
 		}
 		return resp.Msg.GetRevision()
 	}
-	collection := create(itemLink(required, asset.GetItemId()), revisionLink(derivedFrom, missing))
+	collection := create(itemLink(required, asset.GetItemId()), revisionLink(derivedFrom, missing), itemLink(derivedFrom, missingItem))
 	root := create(itemLink(required, collection.GetItemId()))
 	read := func(h extension.Handle, target *apiv1alpha1.LinkTarget, want string) {
 		t.Helper()
@@ -69,12 +69,24 @@ func TestHandle(t *testing.T) {
 		_, err := h.OpenBlob(ctx, id)
 		wantErr(name, err, want)
 	}
+	// move は, item の head を動かす. Open の中で呼ぶので, t.Fatal を使わない.
+	move := func(itemID, head string) {
+		t.Helper()
+		if _, err := c.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
+			ItemId: itemID, ExpectedHead: head, Content: &apiv1alpha1.RevisionContent{Name: "moved"},
+		})); err != nil {
+			t.Errorf("CommitRevision(%s) error = %v", itemID, err)
+		}
+	}
 
 	during = func(h extension.Handle) {
 		read(h, revisionTarget(root.GetId()), root.GetId())
 		// 途中の item を読むまで, その先は対象範囲に入らない.
 		readErr(h, "まだ辿っていないリンク先", itemTarget(asset.GetItemId()), extension.ErrOutOfScope)
 		read(h, itemTarget(collection.GetItemId()), collection.GetId())
+		// item として読んだ head は, revision としても読める.
+		read(h, revisionTarget(collection.GetId()), collection.GetId())
+		readErr(h, "マシンに無い item", itemTarget(missingItem), extension.ErrNotOnMachine)
 		blobErr(h, "読んでいない revision の blob", asset.GetId(), extension.ErrOutOfScope)
 		read(h, itemTarget(asset.GetItemId()), asset.GetId())
 		readErr(h, "範囲外", revisionTarget(outside.GetId()), extension.ErrOutOfScope)
@@ -82,7 +94,8 @@ func TestHandle(t *testing.T) {
 		blobErr(h, "拡張機能の item を開く", collection.GetId(), extension.ErrNoBlob)
 		f, err := h.OpenBlob(ctx, asset.GetId())
 		if err != nil {
-			t.Fatal(err)
+			t.Errorf("OpenBlob() error = %v", err)
+			return
 		}
 		defer func() { _ = f.Close() }()
 		if data, err := io.ReadAll(f); err != nil || string(data) != "input" {
@@ -90,8 +103,11 @@ func TestHandle(t *testing.T) {
 		}
 
 		// head が動いても, この呼び出しでは同じ revision を返す.
-		commit(t, c, &apiv1alpha1.CommitRevisionRequest{ItemId: asset.GetItemId(), ExpectedHead: asset.GetId(), Content: &apiv1alpha1.RevisionContent{Name: "moved"}})
+		move(asset.GetItemId(), asset.GetId())
 		read(h, itemTarget(asset.GetItemId()), asset.GetId())
+
+		// OwnItems も, 先に読んで固定した head を返す.
+		move(collection.GetItemId(), collection.GetId())
 
 		// 自身の item を, 対象範囲のリンク先から探せる.
 		found, err := h.OwnItems(ctx, extension.OwnItemsRequest{Target: itemTarget(asset.GetItemId())})
@@ -121,10 +137,13 @@ func TestHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	during = func(h extension.Handle) {
-		read(h, itemTarget(collection.GetItemId()), collection.GetId())
+		if got, err := h.Read(ctx, itemTarget(collection.GetItemId())); err != nil || got.GetContent().GetName() != "moved" {
+			t.Errorf("次の呼び出しの collection の Read() = %v, %v, want 新しい head", got, err)
+		}
 		moved, err := h.Read(ctx, itemTarget(asset.GetItemId()))
 		if err != nil || moved.GetContent().GetName() != "moved" {
-			t.Fatalf("次の呼び出しの Read() = %v, %v, want 新しい head", moved, err)
+			t.Errorf("次の呼び出しの Read() = %v, %v, want 新しい head", moved, err)
+			return
 		}
 		blobErr(h, "blob が無い", moved.GetId(), extension.ErrNotOnMachine)
 		read(h, revisionTarget(asset.GetId()), asset.GetId())
