@@ -71,7 +71,7 @@ func wantResponse(t *testing.T, name string, resp *http.Response, got string, st
 		t.Errorf("%s: 応答 = %d %q, want %d %q", name, resp.StatusCode, got, status, body)
 	}
 	for i := 0; i < len(header); i += 2 {
-		if v := resp.Header.Get(header[i]); v != header[i+1] {
+		if v := resp.Header.Values(header[i]); strings.Join(v, ", ") != header[i+1] || header[i+1] == "" && len(v) != 0 {
 			t.Errorf("%s: %s = %q, want %q", name, header[i], v, header[i+1])
 		}
 	}
@@ -85,7 +85,7 @@ func wantContentError(t *testing.T, name string, resp *http.Response, body strin
 		Details []struct {
 			Type  string
 			Debug struct {
-				Violations []struct{ Type, Subject string }
+				Violations []struct{ Type, Subject, Description string }
 			}
 		}
 	}
@@ -95,6 +95,9 @@ func wantContentError(t *testing.T, name string, resp *http.Response, body strin
 	got := ""
 	if len(e.Details) == 1 && e.Details[0].Type == "google.rpc.PreconditionFailure" && len(e.Details[0].Debug.Violations) == 1 {
 		got = e.Details[0].Debug.Violations[0].Type
+		if e.Details[0].Debug.Violations[0].Description == "" {
+			t.Errorf("%s: violation の Description がありません", name)
+		}
 	}
 	if resp.StatusCode != status || e.Code != code || got != violation {
 		t.Errorf("%s: エラー = %d %s %q, want %d %s %q", name, resp.StatusCode, e.Code, got, status, code, violation)
