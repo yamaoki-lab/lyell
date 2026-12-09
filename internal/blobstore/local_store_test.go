@@ -140,6 +140,32 @@ func TestLocalStore_Put_FailureLeavesNoPartialFileAtFinalPath(t *testing.T) {
 	}
 }
 
+// 途中で失敗した書き込みは, シャードディレクトリを残さない. シャードディレクトリは, 中身を最後まで読んでから作成する.
+func TestLocalStore_FailedWriteLeavesNoShardDir(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(s *LocalStore) error
+	}{
+		{"Put", func(s *LocalStore) error {
+			_, err := s.Put(context.Background(), sumOf("partial"), &failingReader{remaining: []byte("partial")})
+			return err
+		}},
+		{"Write", func(s *LocalStore) error {
+			return s.Write(context.Background(), &failingReader{remaining: []byte("partial")}, func() Sum { return sumOf("partial") })
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "blobs")
+			if err := tt.write(NewLocalStore(root)); err == nil {
+				t.Fatalf("%s() error = nil, want error", tt.name)
+			}
+			if _, err := os.Stat(filepath.Join(root, "sha256")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("失敗した後の %s の Stat() error = %v, want fs.ErrNotExist", filepath.Join(root, "sha256"), err)
+			}
+		})
+	}
+}
+
 func TestLocalStore_PutExistingKeepsBlobAndReturnsFalse(t *testing.T) {
 	root := t.TempDir()
 	store := NewLocalStore(root)
