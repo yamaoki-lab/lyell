@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,8 +27,14 @@ const (
 	itemsPath     = "/lyell/api/v1alpha1/items/"
 )
 
-// headCacheControl は, item のパスで blob を返す時の Cache-Control. head の指す revision が変わるため, 保存した中身を ETag で毎回確かめさせる.
+// headCacheControl は, 同じパスの中身が変わりうる時の Cache-Control. item の head は動き, 拡張機能は後で別の出力を使うことがあるので, 保存した中身を ETag で毎回確かめさせる.
 const headCacheControl = "private, no-cache"
+
+// maxOutputHops は, 1回のリクエストで, 拡張機能が返した出力を続けて開く回数の上限. 出力も拡張機能の item でありうるので, 互いを返し続けても終わるようにする.
+const maxOutputHops = 8
+
+// entityTagPattern は, 拡張機能が返せる ETag の形式. If-None-Match をコンマで区切って読めるよう, コンマを含めない.
+var entityTagPattern = regexp.MustCompile(`^(W/)?"[!#-+\--~]*"$`)
 
 // contentHandler は, revision の中身を HTTP で返す. blob を持つ revision はその blob を, 拡張機能の item の revision は拡張機能が開いたストリームを返す. エラーは, RPC と同じものを Connect の JSON で返す.
 type contentHandler struct {
@@ -40,7 +50,7 @@ func (h *contentHandler) revision(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, invalidArgument("id", err))
 		return
 	}
-	h.open(w, r, id, blobCacheControl)
+	h.open(w, r, id, blobCacheControl, nil, 0)
 }
 
 // item は, リクエストが届いた時点の item の head を開く. 最新の中身を 1 回のリクエストで返すため, リダイレクトしない.
@@ -56,10 +66,11 @@ func (h *contentHandler) item(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Location", revisionsPath+item.Head.String()+"/content")
-	h.open(w, r, item.Head, headCacheControl)
+	h.open(w, r, item.Head, headCacheControl, nil, 0)
 }
 
-func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemstore.ID, blobCache string) {
+// open は, revision を開く. output は, 拡張機能の出力として開く時に, その拡張機能が返した結果. hops は, ここまでに開いた拡張機能の出力の数.
+func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemstore.ID, blobCache string, output *extension.OpenResult, hops int) {
 	ctx := r.Context()
 	rev, err := h.service.items.Revision(ctx, id)
 	if err != nil {
@@ -71,7 +82,12 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 		return
 	}
 	if rev.Content.Blob != (blobstore.Sum{}) {
-		err := h.blobs.serve(w, r, rev.Content.Blob, blobCache)
+		contentType, variant := "", ""
+		if output != nil {
+			contentType = output.ContentType
+			variant = headerVariant(contentType, setContentSecurityPolicy(w.Header(), *output))
+		}
+		err := h.blobs.serve(w, r, rev.Content.Blob, contentType, variant, blobCache)
 		if errors.Is(err, fs.ErrNotExist) {
 			h.fail(w, r, connect.NewError(connect.CodeNotFound, fmt.Errorf("revision %s の blob はこのマシンにありません", id)))
 		} else if err != nil {
@@ -92,18 +108,75 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 		h.fail(w, r, err)
 		return
 	}
-	h.stream(w, r, result)
+	if result.RevisionID == "" {
+		h.stream(w, r, result)
+		return
+	}
+	outputID, err := h.service.outputRevision(ctx, item.Extension, result.RevisionID)
+	if err == nil && hops == maxOutputHops {
+		err = fmt.Errorf("拡張機能 %q の出力が %d 回より多く続きました", item.Extension, maxOutputHops)
+	}
+	if err != nil {
+		h.fail(w, r, h.service.connectError(ctx, err))
+		return
+	}
+	h.open(w, r, outputID, headCacheControl, &result, hops+1)
+}
+
+// outputRevision は, 拡張機能 name が返した出力の revision を, name が作った item のものか確かめて返す.
+func (s *itemService) outputRevision(ctx context.Context, name, revisionID string) (itemstore.ID, error) {
+	id, err := parseID(revisionID)
+	if err != nil {
+		return itemstore.ID{}, fmt.Errorf("拡張機能 %q が返した出力: %w", name, err)
+	}
+	rev, err := s.items.Revision(ctx, id)
+	if err != nil {
+		return itemstore.ID{}, err
+	}
+	item, err := s.items.Item(ctx, rev.ItemID)
+	if err != nil {
+		return itemstore.ID{}, err
+	}
+	if item.MadeBy != name {
+		return itemstore.ID{}, fmt.Errorf("拡張機能 %q が, 自身が作っていない item の revision %s を返しました", name, id)
+	}
+	return id, nil
+}
+
+// derivedFromHeads は, derived_from が指す item の head を1回だけ調べ, ハンドルが返す revision もそれに固定する. このマシンに無い item は含めない.
+func (h *handle) derivedFromHeads(ctx context.Context, links []itemstore.Link) (map[string]string, error) {
+	heads := make(map[string]string)
+	for _, link := range links {
+		if link.Type != itemstore.LinkDerivedFrom || link.Target.Item == (itemstore.ID{}) {
+			continue
+		}
+		item, err := h.items.Item(ctx, link.Target.Item)
+		if errors.Is(err, itemstore.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		heads[item.ID.String()] = h.pin(item).String()
+	}
+	return heads, nil
 }
 
 // openExtension は, 拡張機能に revision を開かせる. HEAD 以外では, 必ずストリームがある.
-func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent extension.OpenHandle) (extension.OpenResult, error) {
+func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent *openHandle) (extension.OpenResult, error) {
 	ext, err := s.extension(name)
 	if err != nil {
 		return extension.OpenResult{}, err
 	}
-	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly, Handle: lent})
-	if err == nil && result.Stream == nil && !headOnly {
-		err = fmt.Errorf("拡張機能 %q がストリームを返しませんでした", name)
+	heads, err := lent.derivedFromHeads(ctx, rev.Links)
+	if err != nil {
+		return extension.OpenResult{}, s.connectError(ctx, err)
+	}
+	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly, DerivedFromHeads: heads, Handle: lent})
+	if err == nil {
+		if err = checkOpenResult(name, result, headOnly); err != nil && result.Stream != nil {
+			_ = result.Stream.Close()
+		}
 	}
 	var unavailable *extension.UnavailableError
 	if errors.As(err, &unavailable) {
@@ -120,7 +193,32 @@ func (s *itemService) openExtension(ctx context.Context, name string, rev itemst
 	return result, nil
 }
 
-// stream は, 拡張機能が開いたストリームを返す. 開くたびに中身が変わるかは分からないため, キャッシュに保存させない.
+func checkOpenResult(name string, result extension.OpenResult, headOnly bool) error {
+	switch {
+	case result.Stream != nil && result.RevisionID != "":
+		return fmt.Errorf("拡張機能 %q がストリームと出力の revision の両方を返しました", name)
+	case result.Stream == nil && result.RevisionID == "" && !headOnly:
+		return fmt.Errorf("拡張機能 %q がストリームも出力の revision も返しませんでした", name)
+	case result.ETag != "" && !entityTagPattern.MatchString(result.ETag):
+		return fmt.Errorf("拡張機能 %q が返した ETag %q の形式が不正です", name, result.ETag)
+	}
+	return nil
+}
+
+// matchesETag は, If-None-Match の値に etag があるかを, 弱い比較 (W/ の有無を区別しない) で返す.
+func matchesETag(r *http.Request, etag string) bool {
+	for _, value := range r.Header.Values("If-None-Match") {
+		for candidate := range strings.SplitSeq(value, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "*" || strings.TrimPrefix(candidate, "W/") == strings.TrimPrefix(etag, "W/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stream は, 拡張機能が開いたストリームを返す. ETag が無ければ, 開くたびに同じ中身かどうか分からないので, 保存させない.
 func (h *contentHandler) stream(w http.ResponseWriter, r *http.Request, result extension.OpenResult) {
 	if result.Stream != nil {
 		closeStream := sync.OnceFunc(func() { _ = result.Stream.Close() })
@@ -135,13 +233,16 @@ func (h *contentHandler) stream(w http.ResponseWriter, r *http.Request, result e
 	}
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Cache-Control", "no-store")
-	// 拡張機能が返すページを, 組み込む側のオリジンとして実行させない.
-	policy := "sandbox"
-	if result.ContentSecurityPolicy != nil {
-		policy = *result.ContentSecurityPolicy
-	}
-	if policy != "" {
-		hdr.Set("Content-Security-Policy", policy)
+	setContentSecurityPolicy(hdr, result)
+	if result.ETag != "" {
+		hdr.Set("Cache-Control", headCacheControl)
+		hdr.Set("ETag", result.ETag)
+		// Seek できないストリームと HEAD でも 304 を返すため, ServeContent に任せない.
+		if matchesETag(r, result.ETag) {
+			hdr.Del("Content-Type")
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	if r.Method == http.MethodHead {
 		return
@@ -167,6 +268,25 @@ func (h *contentHandler) stream(w http.ResponseWriter, r *http.Request, result e
 		// 途中までの中身を, 最後まで送ったように見せない.
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// setContentSecurityPolicy は, 拡張機能が返すページを, 組み込む側のオリジンとして実行させない. 付けたポリシーを返す.
+func setContentSecurityPolicy(hdr http.Header, result extension.OpenResult) string {
+	policy := "sandbox"
+	if result.ContentSecurityPolicy != nil {
+		policy = *result.ContentSecurityPolicy
+	}
+	if policy != "" {
+		hdr.Set("Content-Security-Policy", policy)
+	}
+	return policy
+}
+
+// headerVariant は, 拡張機能が出力に付ける Content-Type とポリシーを表す, ETag に足す文字列.
+// 拡張機能は同じ blob に別の Content-Type やポリシーを付けることがあるので, blob の SHA-256 だけを ETag にすると, 保存済みのクライアントに 304 が返り, 古いヘッダが使われ続ける.
+func headerVariant(contentType, policy string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q", contentType, policy))
+	return hex.EncodeToString(sum[:8])
 }
 
 // flushWriter は, 書き込むたびにクライアントへ送る.
