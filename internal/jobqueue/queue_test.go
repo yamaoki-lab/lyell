@@ -430,3 +430,96 @@ func TestQueue_CloseCancelsJobs(t *testing.T) {
 		}
 	})
 }
+
+// 停止を求められた後でも, nil を返したジョブは完了とする.
+func TestQueue_NilAfterCancelIsDone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 1})
+		defer q.Close()
+		o := q.Owner("a")
+		submit(t, o, Spec{Key: []byte("key"), Run: func(ctx context.Context, _ func(float64, string)) error {
+			<-ctx.Done()
+			return nil
+		}})
+		synctest.Wait()
+		if _, err := o.Cancel([]byte("key")); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, o, "key", StateDone, "")
+	})
+}
+
+// 投入した後にオーナーが spec.Key を書き換えても, 元のキーで見つけられる.
+func TestQueue_ClonesSubmittedKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 1})
+		defer q.Close()
+		o := q.Owner("a")
+		var c controlled
+		spec := c.spec("key", 0, 1)
+		submit(t, o, spec)
+		spec.Key[0] = 'K'
+		wantState(t, o, "key", StateRunning, "")
+	})
+}
+
+// 実行不可から戻したジョブは, 前回の進捗ではなく 0 から始める.
+func TestQueue_RetryResetsProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 1})
+		defer q.Close()
+		o := q.Owner("a")
+		second := make(chan struct{})
+		runs := 0
+		submit(t, o, Spec{Key: []byte("key"), Run: func(_ context.Context, report func(float64, string)) error {
+			runs++
+			if runs == 1 {
+				report(0.5, "途中")
+				return &BlockedError{Err: errors.New("無い")}
+			}
+			<-second
+			return nil
+		}})
+		wantState(t, o, "key", StateBlocked, "無い")
+		if j, err := o.Find([]byte("key")); err != nil || j.Progress != 0.5 {
+			t.Errorf("実行不可の Find() = %v, %v, want 進捗 0.5", j, err)
+		}
+		if _, err := o.Retry([]byte("key")); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, o, "key", StateRunning, "")
+		if j, err := o.Find([]byte("key")); err != nil || j.Progress != 0 {
+			t.Errorf("戻した後の Find() = %v, %v, want 進捗 0", j, err)
+		}
+		close(second)
+	})
+}
+
+// 同じキーで置き換えたジョブは, 終わったジョブの数に入らない. 入ると, 一覧に残る終わったジョブが maxSettled より少なくなる.
+func TestQueue_ReplacedJobsLeaveSettledCount(t *testing.T) {
+	for name, result := range map[string]error{"完了": nil, "失敗": errors.New("失敗")} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := New(Config{Cores: 1})
+				defer q.Close()
+				o := q.Owner("a")
+				run := func(context.Context, func(float64, string)) error { return result }
+				for range maxSettled + 1 {
+					submit(t, o, Spec{Key: []byte("same"), Run: run})
+					synctest.Wait()
+				}
+				for i := range maxSettled {
+					submit(t, o, Spec{Key: fmt.Append(nil, i), Run: run})
+				}
+				synctest.Wait()
+				list := q.List(0, 1000)
+				if len(list) != maxSettled {
+					t.Fatalf("一覧 = %d 件, want 後から投入した %d 件", len(list), maxSettled)
+				}
+				if string(list[0].Key) != "0" {
+					t.Errorf("一覧の先頭 = %q, want 後から投入した \"0\"", list[0].Key)
+				}
+			})
+		})
+	}
+}
