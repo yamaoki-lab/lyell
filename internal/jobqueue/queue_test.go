@@ -523,3 +523,51 @@ func TestQueue_ReplacedJobsLeaveSettledCount(t *testing.T) {
 		})
 	}
 }
+
+// 境界の nice 値は, 定数名ではなく数で確かめる. 定数を変えたらテストが失敗するようにするため.
+func TestQueue_NiceBoundaries(t *testing.T) {
+	t.Run("人が待つジョブ", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			q := New(Config{Cores: 4}) // 人が待つジョブ以外が使えるのは 3 コア
+			defer q.Close()
+			o := q.Owner("a")
+			var c controlled
+			submit(t, o, c.spec("normal", 0, 3))
+			submit(t, o, c.spec("-9", -9, 1))
+			submit(t, o, c.spec("-10", -10, 1))
+			wantState(t, o, "-10", StateRunning, "")
+			wantState(t, o, "-9", StateWaiting, "")
+		})
+	})
+	t.Run("空いている時のジョブ", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			q := New(Config{Cores: 4})
+			defer q.Close()
+			q.SetLowPower(true)
+			o := q.Owner("a")
+			var c controlled
+			submit(t, o, c.spec("10", 10, 1))
+			submit(t, o, c.spec("9", 9, 1))
+			wantState(t, o, "9", StateRunning, "")
+			wantState(t, o, "10", StateWaiting, "")
+		})
+	})
+}
+
+// 一覧には, 使えるコア数に減らす前の, 指定どおりのコア数を出す.
+func TestQueue_ShowsRequestedCores(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(Config{Cores: 2})
+		defer q.Close()
+		o := q.Owner("a")
+		var c controlled
+		submit(t, o, c.spec("huge", 0, 100))
+		wantState(t, o, "huge", StateRunning, "")
+		if j, err := o.Find([]byte("huge")); err != nil || j.Cores != 100 {
+			t.Errorf("Find() = %v, %v, want 100 コア", j, err)
+		}
+		if list := q.List(0, 10); len(list) != 1 || list[0].Cores != 100 {
+			t.Errorf("List() = %v, want 100 コアのジョブ 1 件", list)
+		}
+	})
+}
