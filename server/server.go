@@ -43,9 +43,10 @@ type Server struct {
 	extensions map[string]extension.Extension
 	blobs      *blobstore.Store
 	log        *slog.Logger
+	signal     *recordedSignal
 }
 
-// Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp).
+// Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
 func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.BlobDir == "" {
 		return nil, errors.New("blob の保存先 (BlobDir) が指定されていない")
@@ -64,11 +65,13 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 		log.WarnContext(ctx, "blob の書きかけの一時ファイルを消せなかった", "err", err)
 	}
 	blobs := blobstore.New(local)
-	items, err := itemstore.Open(ctx, itemstore.Config{Path: cfg.DBPath, Blobs: blobs, Logger: log})
+	signal := newRecordedSignal()
+	items, err := itemstore.Open(ctx, itemstore.Config{Path: cfg.DBPath, Blobs: blobs, Logger: log, Recorded: signal.recorded})
 	if err != nil {
 		return nil, err
 	}
-	return &Server{items: items, blobs: blobs, log: log, extensions: extensions}, nil
+	subscribe(cfg.Extensions, items, signal)
+	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal}, nil
 }
 
 // maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
@@ -91,6 +94,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 // Close は, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
 // 拡張機能のストリームは終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, 開いているストリームを閉じる.
 func (s *Server) Close() error {
+	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
+	s.signal.close()
 	return s.items.Close()
 }
 

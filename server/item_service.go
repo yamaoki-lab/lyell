@@ -422,16 +422,19 @@ func parseKind(k apiv1alpha1.ItemKind) (itemstore.Kind, error) {
 }
 
 func itemToProto(item itemstore.Item) *apiv1alpha1.Item {
-	kind := apiv1alpha1.ItemKind_ITEM_KIND_UNSPECIFIED
-	switch item.Kind {
+	return &apiv1alpha1.Item{Id: item.ID.String(), Kind: kindToProto(item.Kind), Head: item.Head.String(), Extension: item.Extension}
+}
+
+func kindToProto(kind itemstore.Kind) apiv1alpha1.ItemKind {
+	switch kind {
 	case itemstore.KindAsset:
-		kind = apiv1alpha1.ItemKind_ITEM_KIND_ASSET
+		return apiv1alpha1.ItemKind_ITEM_KIND_ASSET
 	case itemstore.KindCollection:
-		kind = apiv1alpha1.ItemKind_ITEM_KIND_COLLECTION
+		return apiv1alpha1.ItemKind_ITEM_KIND_COLLECTION
 	case itemstore.KindExtension:
-		kind = apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION
+		return apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION
 	}
-	return &apiv1alpha1.Item{Id: item.ID.String(), Kind: kind, Head: item.Head.String(), Extension: item.Extension}
+	return apiv1alpha1.ItemKind_ITEM_KIND_UNSPECIFIED
 }
 
 func revisionToProto(rev itemstore.Revision) *apiv1alpha1.Revision {
