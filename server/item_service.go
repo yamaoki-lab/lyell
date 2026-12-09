@@ -225,8 +225,14 @@ func (s *itemService) CommitRevision(ctx context.Context, req *connect.Request[a
 		if err != nil {
 			return nil, s.connectError(ctx, err)
 		}
-		// 拡張機能はデータとリンクを合わせて検査するので, リンクだけが変わる時も検査する.
-		checkExtension = checkExtension || isExtension && !slices.Equal(checked.Links, expected.Links)
+		// 拡張機能はデータとリンクを合わせて検査するので, リンクだけが変わる時も検査する. copyable でないリンクは, リンクを省略しても引き継がれずに消えるので, 変更に数えない.
+		if isExtension && !checkExtension {
+			inherited, err := s.items.CopyableLinks(ctx, from)
+			if err != nil {
+				return nil, s.connectError(ctx, err)
+			}
+			checkExtension = !slices.Equal(checked.Links, inherited)
+		}
 	}
 	// ValidateCommitRevision が読み取りトランザクションを閉じた後に, 拡張機能を呼ぶ.
 	// 通常のコミットはその後に書き込み接続を取り, head と親を再検査する.
