@@ -18,7 +18,7 @@ var linkTypes = map[apiv1alpha1.LinkType]itemstore.LinkType{
 func parseLinks(list *apiv1alpha1.LinkList, itemID itemstore.ID) ([]itemstore.Link, error) {
 	input := list.GetLinks()
 	if len(input) > itemstore.MaxLinks {
-		return nil, invalidArgument("links.links", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINKS_TOO_MANY, fmt.Errorf("リンクは%d個以下である必要があります", itemstore.MaxLinks)))
+		return nil, tooManyLinks()
 	}
 	links := make([]itemstore.Link, 0, len(input))
 	seen := make(map[itemstore.Link]bool, len(input))
@@ -99,6 +99,11 @@ func linkTargetToProto(target itemstore.LinkTarget) *apiv1alpha1.LinkTarget {
 		return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_ItemId{ItemId: target.Item.String()}}
 	}
 	return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: target.Revision.String()}}
+}
+
+// tooManyLinks は, リンクの数が上限を超えた時のエラーを返す.
+func tooManyLinks() error {
+	return invalidArgument("links.links", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_LINKS_TOO_MANY, fmt.Errorf("リンクは%d個以下である必要があります", itemstore.MaxLinks)))
 }
 
 // withSourceLinks は, 出力から元の item へのリンクのうち, 拡張機能が指定しなかったものを加える. belongs_to により, 出力は元の item と一緒に削除される.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,14 +151,23 @@ func TestOpenHandle_CreatesOutputs(t *testing.T) {
 
 // Lyell が加えるリンクも, リンクの数の上限に数える.
 func TestOpenHandle_CreateItemCountsSourceLinks(t *testing.T) {
-	var err error
+	type key struct {
+		links        int // 拡張機能が指定するリンクの数
+		validateOnly bool
+	}
+	errs := make(map[key]error)
 	_, hs, _ := startContentServer(t, func(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
-		links := &apiv1alpha1.LinkList{}
-		for range itemstore.MaxLinks {
-			id, _ := itemstore.NewID()
-			links.Links = append(links.Links, itemLink(apiv1alpha1.LinkType_LINK_TYPE_DERIVED_FROM, id.String()))
+		for _, n := range []int{itemstore.MaxLinks - 2, itemstore.MaxLinks - 1, itemstore.MaxLinks} {
+			links := &apiv1alpha1.LinkList{}
+			for range n {
+				id, _ := itemstore.NewID()
+				links.Links = append(links.Links, itemLink(apiv1alpha1.LinkType_LINK_TYPE_DERIVED_FROM, id.String()))
+			}
+			for _, validateOnly := range []bool{true, false} {
+				_, err := req.Handle.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: contentExtension, Links: links, ValidateOnly: validateOnly})
+				errs[key{n, validateOnly}] = err
+			}
 		}
-		_, err = req.Handle.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: contentExtension, Links: links})
 		return extension.OpenResult{}, nil
 	})
 	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
@@ -166,7 +176,18 @@ func TestOpenHandle_CreateItemCountsSourceLinks(t *testing.T) {
 		t.Fatal(createErr)
 	}
 	fetch(t, hs, "HEAD", itemsPath+source.Msg.GetItem().GetId()+"/content")
-	if connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("CreateItem() error = %v, want INVALID_ARGUMENT", err)
+	if len(errs) != 6 {
+		t.Fatalf("試した要求 = %d 件, want 6", len(errs))
+	}
+	// Lyell が加える derived_from と belongs_to の 2 つも上限に数える.
+	for k, err := range errs {
+		name := fmt.Sprintf("リンク %d 個, validate_only = %t の CreateItem()", k.links, k.validateOnly)
+		if k.links <= itemstore.MaxLinks-2 {
+			if err != nil {
+				t.Errorf("%s error = %v, want nil", name, err)
+			}
+			continue
+		}
+		wantViolation(t, name, err, "links.links", "LINKS_TOO_MANY")
 	}
 }
