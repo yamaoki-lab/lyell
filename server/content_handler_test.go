@@ -52,7 +52,7 @@ func fetch(t *testing.T, hs *httptest.Server, method, path string, header ...str
 		t.Fatal(err)
 	}
 	for i := 0; i < len(header); i += 2 {
-		req.Header.Set(header[i], header[i+1])
+		req.Header.Add(header[i], header[i+1])
 	}
 	resp, err := hs.Client().Do(req)
 	if err != nil {

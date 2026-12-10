@@ -115,8 +115,21 @@ func TestLease_LendFallsBackInOrder(t *testing.T) {
 		if got, err := io.ReadAll(f.File); err != nil || string(got) != tt.data {
 			t.Errorf("%s: 貸し出した中身が %d バイト, %v, want %d バイト", tt.name, len(got), err, len(tt.data))
 		}
+		// 失敗した貸し出し方のディレクトリは残さない.
+		want := 1 // 貸し出したファイルのもの
+		if tt.dir != "" {
+			want = 0
+		}
+		if left := leaseDirs(t, l.disk); len(left) != want {
+			t.Errorf("%s: 保存先の中の貸し出しのディレクトリ = %v, want %d 個", tt.name, left, want)
+		}
 		if err := e.Close(); err != nil {
 			t.Errorf("%s: Close() error = %v", tt.name, err)
+		}
+		if f.Shared {
+			if _, err := f.watch.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("%s: 閉じた後の確認用のファイルの Stat() error = %v, want ErrClosed", tt.name, err)
+			}
 		}
 		if _, err := os.Stat(f.Path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: 閉じた後の Stat() error = %v, want ErrNotExist", tt.name, err)

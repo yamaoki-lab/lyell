@@ -39,6 +39,7 @@ func TestContent_ExtensionETag(t *testing.T) {
 		{"無条件", `"v1"`, "", 200},
 		{"一致", `"v1"`, `"v1"`, 304},
 		{"一覧の中の一致", `"v1"`, `"v0", W/"v1"`, 304},
+		{"2 行目の一致", `"v1"`, "\"v0\"\n\"v1\"", 304}, // 改行で区切った値は, 別のヘッダ行で送る
 		{"弱い ETag", `W/"v1"`, `"v1"`, 304},
 		{"*", `"v1"`, "*", 304},
 		{"不一致", `"v1"`, `"v2"`, 200},
@@ -47,7 +48,9 @@ func TestContent_ExtensionETag(t *testing.T) {
 		for _, method := range []string{"GET", "HEAD"} {
 			var header []string
 			if tt.match != "" {
-				header = []string{"If-None-Match", tt.match}
+				for line := range strings.SplitSeq(tt.match, "\n") {
+					header = append(header, "If-None-Match", line)
+				}
 			}
 			want := ""
 			if method == "GET" && tt.status == 200 {

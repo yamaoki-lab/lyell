@@ -135,14 +135,20 @@ func TestRecords(t *testing.T) {
 		if r, err := h.Record(ctx, key); err != nil || time.Since(r.MarkTime) > time.Minute {
 			t.Errorf("印を付けた後の Record() = %v, %v, want 今の MarkTime", r, err)
 		}
+		// MarkTime は, DB に書き込まれた時刻を読む.
+		s.exec(t, "UPDATE extension_records SET marked_at = 1000")
+		if r, err := h.Record(ctx, key); err != nil || !r.MarkTime.Equal(time.UnixMilli(1000)) {
+			t.Errorf("marked_at を書き換えた後の Record() = %v, %v, want MarkTime %v", r, err, time.UnixMilli(1000))
+		}
 		for name, tt := range map[string]struct {
 			key      []byte
 			revision string
+			missing  bool // ErrNotOnMachine を返すか
 		}{
-			"空のキー": {[]byte{}, first}, "長いキー": {make([]byte, 1025), first}, "自身が作っていない item": {key, rev.GetId()}, "存在しない revision": {key, rev.GetItemId()},
+			"空のキー": {[]byte{}, first, false}, "長いキー": {make([]byte, 1025), first, false}, "自身が作っていない item": {key, rev.GetId(), false}, "存在しない revision": {key, rev.GetItemId(), true},
 		} {
-			if err := h.SetRecord(ctx, tt.key, tt.revision); err == nil {
-				t.Errorf("%s: SetRecord() error = nil, want error", name)
+			if err := h.SetRecord(ctx, tt.key, tt.revision); err == nil || errors.Is(err, extension.ErrNotOnMachine) != tt.missing {
+				t.Errorf("%s: SetRecord() error = %v, want ErrNotOnMachine か %t", name, err, tt.missing)
 			}
 		}
 		if err := h.SetRecord(ctx, make([]byte, 1024), first); err != nil {
