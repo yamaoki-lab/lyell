@@ -15,7 +15,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -69,6 +72,9 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	items, err := itemstore.Open(ctx, itemstore.Config{Path: cfg.DBPath, Blobs: blobs, Logger: log, Recorded: signal.recorded})
 	if err != nil {
 		return nil, err
+	}
+	if err := items.NoteExtensions(ctx, slices.Collect(maps.Keys(extensions)), time.Now()); err != nil {
+		return nil, errors.Join(err, items.Close())
 	}
 	subscribe(cfg.Extensions, items, signal)
 	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal}, nil

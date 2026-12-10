@@ -143,6 +143,8 @@ func (testExtension) Open(context.Context, extension.OpenRequest) (extension.Ope
 	return extension.OpenResult{}, errors.New("未実装")
 }
 
+func (testExtension) ReviewRecords(context.Context, extension.ReviewRequest) error { return nil }
+
 func TestOpen_ExtensionRegistration(t *testing.T) {
 	ext := testExtension(func(context.Context, extension.ValidateRequest) error { return nil })
 	for _, tt := range []struct {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,24 +17,44 @@ import (
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 )
 
+// recordingExtension は, 開く処理と, 記録について答える処理を関数で行う拡張機能.
+type recordingExtension struct {
+	openingExtension
+	review func(context.Context, extension.ReviewRequest) error
+}
+
+func (e recordingExtension) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
+	return e.review(ctx, req)
+}
+
 // recordServer は, lyell.a と lyell.b を登録したサーバと, それらの拡張機能の item を開く関数を持つ.
 type recordServer struct {
 	*Server
 	db     string
 	during func(context.Context, *apiv1alpha1.Revision, extension.OpenHandle)
+	review map[string]func(context.Context, extension.ReviewRequest) error
 	open   func(name string, during func(ctx context.Context, rev *apiv1alpha1.Revision, h extension.OpenHandle))
 }
 
 func startRecordServer(t *testing.T) *recordServer {
 	t.Helper()
 	dir := t.TempDir()
-	s := &recordServer{db: filepath.Join(dir, "lyell.db")}
+	s := &recordServer{db: filepath.Join(dir, "lyell.db"), review: map[string]func(context.Context, extension.ReviewRequest) error{}}
 	cfg := Config{DBPath: s.db, BlobDir: filepath.Join(dir, "blobs")}
 	for _, name := range []string{"lyell.a", "lyell.b"} {
-		cfg.Extensions = append(cfg.Extensions, extension.Registration{Name: name, Extension: openingExtension(func(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
-			s.during(ctx, req.Revision, req.Handle)
-			return extension.OpenResult{}, nil
-		})})
+		cfg.Extensions = append(cfg.Extensions, extension.Registration{Name: name, Extension: recordingExtension{
+			openingExtension: func(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
+				s.during(ctx, req.Revision, req.Handle)
+				return extension.OpenResult{}, nil
+			},
+			review: func(ctx context.Context, req extension.ReviewRequest) error {
+				if s.review[name] == nil {
+					t.Errorf("%s の ReviewRecords が呼ばれた: %v", name, req.Records)
+					return nil
+				}
+				return s.review[name](ctx, req)
+			},
+		}})
 	}
 	server, hs := startTestServerWithConfig(t, cfg)
 	s.Server = server
@@ -172,4 +193,132 @@ func TestRecords(t *testing.T) {
 			t.Errorf("削除した後の Record() error = %v, want ErrNoRecord", err)
 		}
 	})
+}
+
+func TestReviewExtensions_AsksAboutUnmarkedRecords(t *testing.T) {
+	s := startRecordServer(t)
+	// 2 ページに分かれる数の記録を作る.
+	const count = recordReviewPageSize + 2
+	for _, name := range []string{"lyell.a", "lyell.b"} {
+		s.open(name, func(ctx context.Context, _ *apiv1alpha1.Revision, h extension.OpenHandle) {
+			output := makeOutput(ctx, t, h, name)
+			for i := range count {
+				if err := h.SetRecord(ctx, fmt.Appendf(nil, "%03d", i), output); err != nil {
+					t.Errorf("SetRecord() error = %v", err)
+					return
+				}
+			}
+		})
+	}
+	review := func() error {
+		t.Helper()
+		candidates, err := s.ReviewExtensions(t.Context(), ReviewOptions{})
+		if len(candidates) != 0 {
+			t.Errorf("候補 = %v, want なし", candidates)
+		}
+		return err
+	}
+	// 印が新しければ尋ねない. review が無いので, 呼ばれるとテストが失敗する.
+	s.exec(t, "UPDATE extension_records SET marked_at = ?", time.Now().Add(-29*24*time.Hour).UnixMilli())
+	if err := review(); err != nil {
+		t.Fatal(err)
+	}
+
+	s.exec(t, "UPDATE extension_records SET marked_at = ? WHERE key <> ?", time.Now().Add(-31*24*time.Hour).UnixMilli(), []byte("005"))
+	errReview := errors.New("review")
+	s.review["lyell.a"] = func(context.Context, extension.ReviewRequest) error { return errReview }
+	var asked []string
+	var lent extension.RecordHandle
+	s.review["lyell.b"] = func(ctx context.Context, req extension.ReviewRequest) error {
+		lent = req.Handle
+		for _, r := range req.Records {
+			asked = append(asked, string(r.Key))
+			var err error
+			switch string(r.Key) {
+			case "000":
+				err = req.Handle.DeleteRecord(ctx, r.Key)
+			case "001": // 答えない
+			default:
+				err = req.Handle.MarkRecord(ctx, r.Key)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// 1つの拡張機能がエラーを返しても, 他の拡張機能には尋ねる.
+	if err := review(); !errors.Is(err, errReview) {
+		t.Errorf("ReviewExtensions() error = %v, want 拡張機能のエラー", err)
+	}
+	if len(asked) != count-1 || asked[0] != "000" || asked[len(asked)-1] != fmt.Sprintf("%03d", count-1) {
+		t.Errorf("尋ねた記録 = %v, want 005 以外の %d 個", asked, count-1)
+	}
+	if err := lent.MarkRecord(t.Context(), []byte("001")); !errors.Is(err, extension.ErrHandleClosed) {
+		t.Errorf("呼び出しの後の MarkRecord() error = %v, want ErrHandleClosed", err)
+	}
+	// 答えなかった記録だけを, もう一度尋ねる.
+	asked = nil
+	if err := review(); !errors.Is(err, errReview) || len(asked) != 1 || asked[0] != "001" {
+		t.Errorf("2 回目に尋ねた記録 = %v, %v, want 001", asked, err)
+	}
+}
+
+func TestReviewExtensions_ListsAbsentExtensions(t *testing.T) {
+	s := startRecordServer(t)
+	s.open("lyell.a", func(ctx context.Context, _ *apiv1alpha1.Revision, h extension.OpenHandle) {
+		if err := h.SetRecord(ctx, []byte("key"), makeOutput(ctx, t, h, "lyell.a")); err != nil {
+			t.Errorf("SetRecord() error = %v", err)
+			return
+		}
+		makeOutput(ctx, t, h, "lyell.a")
+	})
+	s.open("lyell.b", func(ctx context.Context, _ *apiv1alpha1.Revision, h extension.OpenHandle) {
+		makeOutput(ctx, t, h, "lyell.b")
+	})
+	// 登録されたことの無い拡張機能が作ったものにする. lyell.b が作ったものは残す.
+	s.exec(t, "UPDATE items SET made_by = 'lyell.gone' WHERE made_by = 'lyell.a'")
+	s.exec(t, "UPDATE extension_records SET extension = 'lyell.gone'")
+	review := func(want ...CleanupCandidate) {
+		t.Helper()
+		got, err := s.ReviewExtensions(t.Context(), ReviewOptions{})
+		if err != nil || len(got) != len(want) {
+			t.Fatalf("ReviewExtensions() = %v, %v, want %v", got, err, want)
+		}
+		for i := range got {
+			if !got[i].LastRegistered.Equal(want[i].LastRegistered) {
+				t.Errorf("LastRegistered = %v, want %v", got[i].LastRegistered, want[i].LastRegistered)
+			}
+			got[i].LastRegistered = want[i].LastRegistered
+			if got[i] != want[i] {
+				t.Errorf("候補 = %v, want %v", got[i], want[i])
+			}
+		}
+	}
+	review() // 気付いたばかりなので, まだ候補にならない
+	s.exec(t, "UPDATE extension_registrations SET last_seen = ?", time.Now().Add(-89*24*time.Hour).UnixMilli())
+	review() // 既定の 90 日より短い
+	seen := time.UnixMilli(time.Now().Add(-91 * 24 * time.Hour).UnixMilli())
+	// 作ったものの無い拡張機能と, 登録されている拡張機能は, 時刻が古くても候補にならない.
+	s.exec(t, "INSERT INTO extension_registrations (name, last_seen) VALUES ('lyell.empty', 0)")
+	s.exec(t, "UPDATE extension_registrations SET last_seen = ?", seen.UnixMilli())
+	want := CleanupCandidate{Extension: "lyell.gone", LastRegistered: seen, Records: 1, Items: 2}
+	review(want)
+	review(want) // 何も削除されない
+}
+
+// 起動した時にも, 登録を記録する.
+func TestOpen_NotesExtensions(t *testing.T) {
+	s := startRecordServer(t)
+	absent, err := s.items.AbsentExtensions(t.Context(), time.Now().Add(time.Hour))
+	if err != nil || len(absent) != 0 {
+		t.Fatalf("AbsentExtensions() = %v, %v, want なし", absent, err)
+	}
+	s.open("lyell.a", func(ctx context.Context, _ *apiv1alpha1.Revision, h extension.OpenHandle) {
+		makeOutput(ctx, t, h, "lyell.a")
+	})
+	absent, err = s.items.AbsentExtensions(t.Context(), time.Now().Add(time.Hour))
+	if err != nil || len(absent) != 1 || absent[0].Name != "lyell.a" {
+		t.Errorf("AbsentExtensions() = %v, %v, want 起動時に記録した lyell.a", absent, err)
+	}
 }
