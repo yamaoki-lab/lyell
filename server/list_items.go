@@ -115,6 +115,7 @@ func parseItemOrder(s string) (itemstore.Order, error) {
 //
 // checksum は, 条件を変えて page token が再利用された場合に拒否するためのもの. AIP-158 では, page_size 以外のフィールドが異なる場合は INVALID_ARGUMENT を返すよう規定されている.
 // 署名はしないため, クライアントは任意の ID から読み出しを開始する page token を作成できる. 取得できるのはその位置から読み取れる item のみであるため, 権限の問題は発生しない (認証を実装する際に見直す).
+// go.einride.tech/aip の pagination パッケージは, その page token がオフセットを保持しており, ページ間に item が作成されると item がスキップされたり重複したりするため使用しない.
 const pageTokenVersion = 1
 
 type pageTokenChecksum [8]byte
