@@ -41,6 +41,8 @@ type Lending struct {
 	diskDir   string
 	memoryDir string // 無ければ空
 	root      bool
+	// state は, ファイルの状態を読む. テストで時刻を粗くするために差し替える.
+	state func(os.FileInfo) fileState
 
 	mu           sync.Mutex
 	disk, memory *lendSession
@@ -49,7 +51,7 @@ type Lending struct {
 // NewLending は, store の blob を貸し出す Lending を返す. ディレクトリは, 最初に貸し出す時に作る.
 func NewLending(store *Store) *Lending {
 	// 一時ディレクトリは利用者の間で共有されることがある. 決まった名前のディレクトリを挟むと, 先に作った利用者しか使えないので, 直下にセッションのディレクトリを作る.
-	l := &Lending{store: store, diskDir: os.TempDir(), memoryDir: memoryLendDir(), root: os.Geteuid() == 0}
+	l := &Lending{store: store, diskDir: os.TempDir(), memoryDir: memoryLendDir(), root: os.Geteuid() == 0, state: stateOf}
 	if lender, ok := store.backend.(Lender); ok {
 		l.lender, l.diskDir = lender, lender.LendDir()
 	}
@@ -167,7 +169,10 @@ func (e *Lease) Lend(ctx context.Context, sum Sum) (*LentFile, error) {
 		}
 		lent := &LentFile{Path: path, File: f, Shared: way.shared, sum: sum}
 		if err == nil && way.shared {
-			err = lent.startWatch()
+			err = lent.startWatch(l.state)
+		}
+		if err == nil && way.shared {
+			err = l.waitClockPast(ctx, dir, lent.before.changed)
 		}
 		if err != nil {
 			if f != nil {
@@ -226,7 +231,7 @@ func (e *Lease) Close() error {
 	for _, f := range e.files {
 		if f.Shared {
 			// 大きな blob を毎回読み直すと, ジョブが終わるまでに時間がかかる. 書き込まれたら変わる値が同じなら, 読み直さない.
-			if f.changedSinceLent() {
+			if f.changedSinceLent(e.l.state) {
 				errs = append(errs, e.l.verify(f.sum))
 			}
 			_ = f.watch.Close()
@@ -240,7 +245,7 @@ func (e *Lease) Close() error {
 	return errors.Join(errs...)
 }
 
-func (f *LentFile) startWatch() error {
+func (f *LentFile) startWatch(state func(os.FileInfo) fileState) error {
 	w, err := os.Open(f.Path)
 	if err != nil {
 		return err
@@ -249,14 +254,51 @@ func (f *LentFile) startWatch() error {
 	if err != nil {
 		return errors.Join(err, w.Close())
 	}
-	f.watch, f.before = w, stateOf(info)
+	f.watch, f.before = w, state(info)
 	return nil
 }
 
+// clockWaitLimit は, ファイルシステムの時刻が進むのを待つ上限. 時刻の刻みはこれより十分短い.
+const clockWaitLimit = time.Second
+
+// waitClockPast は, dir のファイルシステムの時刻が linked を過ぎるまで待つ. 6.13 より前の Linux では時刻が粗く, 待たずに渡すと, 同じ刻みの中で同じ大きさに書き換えられても状態変更時刻が変わらず, 書き換えを見逃す. 時刻が進んだことは, Lyell が書き込むファイルの状態変更時刻で確かめる.
+func (l *Lending) waitClockPast(ctx context.Context, dir string, linked time.Time) error {
+	if linked.IsZero() {
+		return nil
+	}
+	probe, err := os.CreateTemp(dir, "clock-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = errors.Join(probe.Close(), os.Remove(probe.Name())) }()
+	deadline := time.Now().Add(clockWaitLimit)
+	for {
+		if _, err := probe.WriteAt([]byte{0}, 0); err != nil {
+			return err
+		}
+		info, err := probe.Stat()
+		if err != nil {
+			return err
+		}
+		if l.state(info).changed.After(linked) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			// 確かめられないまま共有すると書き換えを見逃すので, 次の貸し出し方に任せる.
+			return errors.New("blobstore: ファイルシステムの時刻が進みません")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // changedSinceLent は, 貸し出した後にファイルが書き換えられた可能性があるかを返す. 同じ blob を同時に貸し出すと状態変更時刻が変わるので, その時も true になる.
-func (f *LentFile) changedSinceLent() bool {
+func (f *LentFile) changedSinceLent(state func(os.FileInfo) fileState) bool {
 	info, err := f.watch.Stat()
-	return err != nil || stateOf(info) != f.before
+	return err != nil || state(info) != f.before
 }
 
 // verify は, 共有したファイルを通じて blob が書き換えられていないかを確かめる. 拡張機能が貸し出したファイルを閉じたり置き換えたりしていても確かめられるよう, blob を読む.
