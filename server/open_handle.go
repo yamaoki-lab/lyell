@@ -7,6 +7,7 @@ import (
 
 	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 )
 
@@ -17,6 +18,7 @@ type openHandle struct {
 	jobHandle
 	service *itemService
 	source  itemstore.ID // 開いている item
+	files   *blobstore.Lease
 }
 
 // newOpenHandle は, rev を開く拡張機能に貸し出すハンドルを返す.
@@ -25,7 +27,7 @@ func (s *itemService) newOpenHandle(extensionName string, rev itemstore.Revision
 	h := &openHandle{
 		handle: lease, recordHandle: recordHandle{extension: extensionName, items: s.items, lease: lease},
 		jobHandle: jobHandle{service: s, extension: extensionName, lease: lease},
-		service:   s, source: rev.ItemID,
+		service:   s, source: rev.ItemID, files: s.lending.NewLease(),
 	}
 	// 出力は item にリンクするので, OwnItems で探せるようにする.
 	h.scope[itemstore.LinkTarget{Item: rev.ItemID}] = true

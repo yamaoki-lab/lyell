@@ -51,6 +51,7 @@ type Server struct {
 	log        *slog.Logger
 	signal     *recordedSignal
 	jobs       *jobqueue.Queue
+	lending    *blobstore.Lending
 }
 
 // Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
@@ -73,6 +74,10 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	blobs := blobstore.New(local)
 	signal := newRecordedSignal()
+	lending := blobstore.NewLending(blobs)
+	if err := lending.RemoveStale(); err != nil {
+		log.WarnContext(ctx, "拡張機能に貸し出したファイルの残骸を消せなかった", "err", err)
+	}
 	items, err := itemstore.Open(ctx, itemstore.Config{Path: cfg.DBPath, Blobs: blobs, Logger: log, Recorded: signal.recorded})
 	if err != nil {
 		return nil, err
@@ -82,7 +87,7 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	subscribe(cfg.Extensions, items, signal)
 	jobs := jobqueue.New(jobqueue.Config{Cores: cfg.JobCores, Logger: log})
-	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal, jobs: jobs}, nil
+	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal, jobs: jobs, lending: lending}, nil
 }
 
 // maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
@@ -91,7 +96,7 @@ const maxMessageBytes = 1 << 20
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions, jobs: s.jobs}
+	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions, jobs: s.jobs, lending: s.lending}
 	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
 	mux.Handle(newJobServiceHandler(s.jobs))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
@@ -109,7 +114,7 @@ func (s *Server) Close() error {
 	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
 	s.signal.close()
 	s.jobs.Close()
-	return s.items.Close()
+	return errors.Join(s.lending.Close(), s.items.Close())
 }
 
 // anonymous は, 認証を経ない経路からの記録の author.

@@ -29,6 +29,7 @@ type itemService struct {
 	log        *slog.Logger
 	extensions map[string]extension.Extension
 	jobs       *jobqueue.Queue
+	lending    *blobstore.Lending
 }
 
 func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1alpha1.CreateItemRequest]) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {
