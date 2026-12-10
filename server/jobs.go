@@ -49,6 +49,7 @@ func (h jobHandle) SubmitJob(ctx context.Context, spec extension.JobSpec) (exten
 		Key: key, Nice: spec.Nice, Cores: spec.Cores, Text: spec.Text,
 		Run: func(ctx context.Context, report func(float64, string)) error {
 			// 待っている間に変わることがあるので, 開始した時の nice 値を渡す.
+			// キーを複製してあり, 実行中のジョブはキューに残るので, 検索は成功する.
 			job, err := owner.Find(key)
 			if err != nil {
 				return err
