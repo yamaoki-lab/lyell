@@ -1,0 +1,163 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+import "lyell/api/v1alpha1/job_service.proto";
+import "lyell/childprocess/v1alpha1/extension_service.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// WorkerService は, ジョブを実行する子プロセスが提供する.
+service WorkerService {
+  // RunJob は, 進捗を 0 回以上送り, 最後に実行結果を送る.
+  rpc RunJob(RunJobRequest) returns (stream RunJobResponse);
+}
+
+// RunJobRequest は, 順番が来たジョブ.
+message RunJobRequest {
+  // call_id は, このジョブのハンドルを使う時に指定する.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+  // revision_id は, ジョブの対象.
+  string revision_id = 3;
+  // os_nice は, ジョブが起動するプロセスに設定する nice 値.
+  int32 os_nice = 4;
+}
+
+// RunJobResponse は, 実行中のジョブからの応答.
+message RunJobResponse {
+  // update は, 進捗または最後の結果.
+  oneof update {
+    // progress は, 途中の進捗.
+    JobProgress progress = 1;
+    // result は, 最後の結果.
+    JobResult result = 2;
+  }
+}
+
+// JobProgress は, 実行中のジョブの進捗.
+message JobProgress {
+  // fraction は, 0 から 1 までの進捗.
+  double fraction = 1;
+  // text は, 一覧に出す短いテキスト.
+  string text = 2;
+}
+
+// JobResult は, ジョブの実行結果.
+message JobResult {
+  // failure は, エラーで終わった理由. 成功なら存在しない.
+  Failure failure = 1;
+}
+
+// SubmitJobRequest は, 対象範囲内にある自身の revision のジョブを投入するためのリクエスト.
+message SubmitJobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+  // nice は, ジョブの急ぎの度合い.
+  int32 nice = 3;
+  // revision_id は, ジョブの対象.
+  string revision_id = 4;
+  // cores は, 使うと見込まれるコア数.
+  int32 cores = 5;
+  // text は, 一覧に出す短いテキスト.
+  string text = 6;
+}
+
+// SubmitJobResponse は, 呼び出しの結果.
+message SubmitJobResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// GetJobRequest は, ジョブの現在の状態を返すためのリクエスト.
+message GetJobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+}
+
+// GetJobResponse は, 呼び出しの結果.
+message GetJobResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// SetJobNiceRequest は, ジョブの nice 値を変えるためのリクエスト.
+message SetJobNiceRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+  // nice は, ジョブの急ぎの度合い.
+  int32 nice = 3;
+}
+
+// SetJobNiceResponse は, 呼び出しの結果.
+message SetJobNiceResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// CancelJobRequest は, ジョブのキャンセルを要求するためのリクエスト.
+message CancelJobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+}
+
+// CancelJobResponse は, 呼び出しの結果.
+message CancelJobResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// RetryJobRequest は, 実行不可のジョブを待機に戻すためのリクエスト.
+message RetryJobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+}
+
+// RetryJobResponse は, 呼び出しの結果.
+message RetryJobResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// WaitJobRequest は, ジョブが完了するか実行不可になるまで待つためのリクエスト.
+message WaitJobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 2;
+}
+
+// WaitJobResponse は, 呼び出しの結果.
+message WaitJobResponse {
+  // job は, ジョブの状態.
+  JobSnapshot job = 1;
+}
+
+// JobSnapshot は, 拡張機能が見るジョブの状態.
+message JobSnapshot {
+  // key は, 拡張機能がつけたジョブのキー.
+  bytes key = 1;
+  // nice は, ジョブの急ぎの度合い.
+  int32 nice = 2;
+  // cores は, 使うと見込まれるコア数.
+  int32 cores = 3;
+  // text は, 一覧に出す短いテキスト.
+  string text = 4;
+  // state は, ジョブの状態.
+  lyell.api.v1alpha1.JobState state = 5;
+  // failure は, 実行不可または失敗の理由.
+  Failure failure = 6;
+  // progress は, 0 から 1 までの進捗.
+  double progress = 7;
+}

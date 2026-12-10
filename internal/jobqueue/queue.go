@@ -16,12 +16,16 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 // maxSettled は, 終わったジョブを一覧に残す数. 超えたら, 先に終わったものから除く. 多くのジョブが完了しても失敗とその理由が一覧に残るよう, 失敗したジョブは別に数える.
 const maxSettled = 256
+
+// maxInterruptedRetries は, 実行プロセスが切断されたジョブを待機に戻す回数.
+const maxInterruptedRetries = 2
 
 // nice 値は, ジョブの急ぎの度合い. OS の nice と同じく, -20 から 19 までで, 小さいほど急ぐ. 0 は通常のジョブ.
 const (
@@ -71,8 +75,21 @@ type BlockedError struct{ Err error }
 func (e *BlockedError) Error() string { return e.Err.Error() }
 func (e *BlockedError) Unwrap() error { return e.Err }
 
+// RetryAfter は, コアを空け, ジョブを待機に戻す. 実行中に接続が切れた場合だけ, Interrupted に理由を指定する.
+type RetryAfter struct {
+	Delay       time.Duration
+	Interrupted error
+}
+
+func (e *RetryAfter) Error() string {
+	if e.Interrupted != nil {
+		return e.Interrupted.Error()
+	}
+	return fmt.Sprintf("jobqueue: %v 後に再試行します", e.Delay)
+}
+
 // RunFunc は, ジョブの処理. ctx は, ジョブがキャンセルされるか, キューが閉じられるとキャンセルされる. report は, 進捗 (0 から 1) と短いテキストを一覧に出す.
-// nil を返すと完了, *BlockedError なら実行不可, 他のエラーなら失敗になる. エラーメッセージは, 理由として一覧に出る.
+// nil は完了, *BlockedError は実行不可, *RetryAfter は待機に戻り, 他のエラーは失敗になる. エラーメッセージは, 理由として一覧に出る.
 type RunFunc func(ctx context.Context, report func(progress float64, text string)) error
 
 // Spec は, 投入するジョブの内容.
@@ -109,8 +126,10 @@ type Job struct {
 type job struct {
 	Job
 	run      RunFunc
-	sequence int64 // 投入した順
-	held     int   // 実行中に占有しているコア数
+	sequence int64       // 投入した順
+	delay    *time.Timer // 起動を延期している間だけ存在する
+	retries  int         // 実行プロセスの切断で待機に戻した回数
+	held     int         // 実行中に占有しているコア数
 	cancel   context.CancelFunc
 	stopped  chan struct{} // 終わるか, 実行不可になると閉じる
 }
@@ -213,6 +232,10 @@ func (q *Queue) stop(j *job) {
 		j.cancel()
 		q.notify(j)
 	case StateWaiting, StateBlocked:
+		if j.delay != nil {
+			j.delay.Stop()
+			j.delay = nil
+		}
 		q.settle(j, StateCanceled, nil)
 	}
 }
@@ -259,7 +282,7 @@ func (q *Queue) dispatch() {
 	for {
 		var best *job
 		for _, j := range q.jobs {
-			if j.State == StateWaiting && (best == nil || j.Nice < best.Nice || j.Nice == best.Nice && j.sequence < best.sequence) {
+			if j.State == StateWaiting && j.delay == nil && (best == nil || j.Nice < best.Nice || j.Nice == best.Nice && j.sequence < best.sequence) {
 				best = j
 			}
 		}
@@ -281,7 +304,7 @@ func (q *Queue) start(j *job, cores int) {
 	j.State, j.Progress, j.cancel, j.held = StateRunning, 0, cancel, cores
 	q.held += cores
 	q.notify(j)
-	run := j.run
+	run, attempt := j.run, j.retries
 	q.wg.Go(func() {
 		defer cancel()
 		// runtime.Goexit で終わっても, 失敗として実行枠を空ける.
@@ -293,7 +316,7 @@ func (q *Queue) start(j *job, cores int) {
 			}
 			q.finish(ctx, j, err)
 		}()
-		err = run(ctx, func(progress float64, text string) { q.report(j, progress, text) })
+		err = run(ctx, func(progress float64, text string) { q.report(j, attempt, progress, text) })
 	})
 }
 
@@ -302,12 +325,27 @@ func (q *Queue) finish(ctx context.Context, j *job, err error) {
 	defer q.mu.Unlock()
 	q.held -= j.held
 	var blocked *BlockedError
+	var retry *RetryAfter
 	switch {
 	case err == nil:
 		j.Progress = 1
 		q.settle(j, StateDone, nil)
 	case ctx.Err() != nil:
 		q.settle(j, StateCanceled, nil)
+	case errors.As(err, &retry) && (retry.Interrupted == nil || j.retries < maxInterruptedRetries):
+		if retry.Interrupted != nil {
+			j.retries++
+		}
+		j.State = StateWaiting
+		if retry.Delay > 0 {
+			j.delay = time.AfterFunc(retry.Delay, func() {
+				q.mu.Lock()
+				defer q.mu.Unlock()
+				j.delay = nil
+				q.dispatch()
+			})
+		}
+		q.notify(j)
 	case errors.As(err, &blocked):
 		q.settle(j, StateBlocked, blocked.Err)
 	default:
@@ -316,11 +354,11 @@ func (q *Queue) finish(ctx context.Context, j *job, err error) {
 	q.dispatch()
 }
 
-func (q *Queue) report(j *job, progress float64, text string) {
+func (q *Queue) report(j *job, attempt int, progress float64, text string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	// 処理が終わった後も report を呼び続けるジョブに, 終わった状態を変えさせない.
-	if j.State != StateRunning && j.State != StateCanceling {
+	if j.retries != attempt || j.State != StateRunning && j.State != StateCanceling {
 		return
 	}
 	// NaN も 0 にする.

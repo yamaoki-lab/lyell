@@ -44,7 +44,7 @@ const (
 	JobIdle = 10
 )
 
-// JobState は, ジョブの状態.
+// JobState は, ジョブの状態. 値は, 子プロセスとの通信に使う lyell.api.v1alpha1.JobState と対応する.
 type JobState int
 
 const (

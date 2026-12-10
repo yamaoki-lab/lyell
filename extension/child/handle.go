@@ -18,6 +18,7 @@ import (
 type handle struct {
 	unsupported
 	client childprocessv1alpha1connect.HandleServiceClient
+	ctx    context.Context
 	call   string
 }
 
@@ -153,28 +154,6 @@ func recordFromProto(r *childprocessv1alpha1.Record) extension.Record {
 
 // unsupported は, 子プロセスではまだ使えないハンドルの操作.
 type unsupported struct{}
-
-func (unsupported) SubmitJob(context.Context, extension.JobSpec) (extension.Job, error) {
-	return extension.Job{}, errors.ErrUnsupported
-}
-
-func (unsupported) Job([]byte) (extension.Job, error) { return extension.Job{}, errors.ErrUnsupported }
-
-func (unsupported) SetJobNice([]byte, int) (extension.Job, error) {
-	return extension.Job{}, errors.ErrUnsupported
-}
-
-func (unsupported) CancelJob([]byte) (extension.Job, error) {
-	return extension.Job{}, errors.ErrUnsupported
-}
-
-func (unsupported) RetryJob([]byte) (extension.Job, error) {
-	return extension.Job{}, errors.ErrUnsupported
-}
-
-func (unsupported) WaitJob(context.Context, []byte) (extension.Job, error) {
-	return extension.Job{}, errors.ErrUnsupported
-}
 
 func (unsupported) LendBlob(context.Context, string) (extension.LentFile, error) {
 	return extension.LentFile{}, errors.ErrUnsupported

@@ -54,6 +54,19 @@ const (
 	// HandleServiceCreateItemProcedure is the fully-qualified name of the HandleService's CreateItem
 	// RPC.
 	HandleServiceCreateItemProcedure = "/lyell.childprocess.v1alpha1.HandleService/CreateItem"
+	// HandleServiceSubmitJobProcedure is the fully-qualified name of the HandleService's SubmitJob RPC.
+	HandleServiceSubmitJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/SubmitJob"
+	// HandleServiceGetJobProcedure is the fully-qualified name of the HandleService's GetJob RPC.
+	HandleServiceGetJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/GetJob"
+	// HandleServiceSetJobNiceProcedure is the fully-qualified name of the HandleService's SetJobNice
+	// RPC.
+	HandleServiceSetJobNiceProcedure = "/lyell.childprocess.v1alpha1.HandleService/SetJobNice"
+	// HandleServiceCancelJobProcedure is the fully-qualified name of the HandleService's CancelJob RPC.
+	HandleServiceCancelJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/CancelJob"
+	// HandleServiceRetryJobProcedure is the fully-qualified name of the HandleService's RetryJob RPC.
+	HandleServiceRetryJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/RetryJob"
+	// HandleServiceWaitJobProcedure is the fully-qualified name of the HandleService's WaitJob RPC.
+	HandleServiceWaitJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/WaitJob"
 )
 
 // HandleServiceClient is a client for the lyell.childprocess.v1alpha1.HandleService service.
@@ -76,6 +89,18 @@ type HandleServiceClient interface {
 	WriteBlob(context.Context) *connect.ClientStreamForClient[v1alpha1.WriteBlobRequest, v1alpha1.WriteBlobResponse]
 	// CreateItem は, 出力の item を作る.
 	CreateItem(context.Context, *connect.Request[v1alpha1.CreateItemRequest]) (*connect.Response[v1alpha1.CreateItemResponse], error)
+	// SubmitJob は, 対象範囲内にある自身の revision のジョブを投入する.
+	SubmitJob(context.Context, *connect.Request[v1alpha1.SubmitJobRequest]) (*connect.Response[v1alpha1.SubmitJobResponse], error)
+	// GetJob は, ジョブの現在の状態を返す.
+	GetJob(context.Context, *connect.Request[v1alpha1.GetJobRequest]) (*connect.Response[v1alpha1.GetJobResponse], error)
+	// SetJobNice は, ジョブの nice 値を変える.
+	SetJobNice(context.Context, *connect.Request[v1alpha1.SetJobNiceRequest]) (*connect.Response[v1alpha1.SetJobNiceResponse], error)
+	// CancelJob は, ジョブのキャンセルを要求する.
+	CancelJob(context.Context, *connect.Request[v1alpha1.CancelJobRequest]) (*connect.Response[v1alpha1.CancelJobResponse], error)
+	// RetryJob は, 実行不可のジョブを待機に戻す.
+	RetryJob(context.Context, *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error)
+	// WaitJob は, ジョブが完了するか実行不可になるまで待つ.
+	WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error)
 }
 
 // NewHandleServiceClient constructs a client for the lyell.childprocess.v1alpha1.HandleService
@@ -143,6 +168,42 @@ func NewHandleServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(handleServiceMethods.ByName("CreateItem")),
 			connect.WithClientOptions(opts...),
 		),
+		submitJob: connect.NewClient[v1alpha1.SubmitJobRequest, v1alpha1.SubmitJobResponse](
+			httpClient,
+			baseURL+HandleServiceSubmitJobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("SubmitJob")),
+			connect.WithClientOptions(opts...),
+		),
+		getJob: connect.NewClient[v1alpha1.GetJobRequest, v1alpha1.GetJobResponse](
+			httpClient,
+			baseURL+HandleServiceGetJobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("GetJob")),
+			connect.WithClientOptions(opts...),
+		),
+		setJobNice: connect.NewClient[v1alpha1.SetJobNiceRequest, v1alpha1.SetJobNiceResponse](
+			httpClient,
+			baseURL+HandleServiceSetJobNiceProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("SetJobNice")),
+			connect.WithClientOptions(opts...),
+		),
+		cancelJob: connect.NewClient[v1alpha1.CancelJobRequest, v1alpha1.CancelJobResponse](
+			httpClient,
+			baseURL+HandleServiceCancelJobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("CancelJob")),
+			connect.WithClientOptions(opts...),
+		),
+		retryJob: connect.NewClient[v1alpha1.RetryJobRequest, v1alpha1.RetryJobResponse](
+			httpClient,
+			baseURL+HandleServiceRetryJobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("RetryJob")),
+			connect.WithClientOptions(opts...),
+		),
+		waitJob: connect.NewClient[v1alpha1.WaitJobRequest, v1alpha1.WaitJobResponse](
+			httpClient,
+			baseURL+HandleServiceWaitJobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("WaitJob")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -157,6 +218,12 @@ type handleServiceClient struct {
 	setRecord    *connect.Client[v1alpha1.SetRecordRequest, v1alpha1.SetRecordResponse]
 	writeBlob    *connect.Client[v1alpha1.WriteBlobRequest, v1alpha1.WriteBlobResponse]
 	createItem   *connect.Client[v1alpha1.CreateItemRequest, v1alpha1.CreateItemResponse]
+	submitJob    *connect.Client[v1alpha1.SubmitJobRequest, v1alpha1.SubmitJobResponse]
+	getJob       *connect.Client[v1alpha1.GetJobRequest, v1alpha1.GetJobResponse]
+	setJobNice   *connect.Client[v1alpha1.SetJobNiceRequest, v1alpha1.SetJobNiceResponse]
+	cancelJob    *connect.Client[v1alpha1.CancelJobRequest, v1alpha1.CancelJobResponse]
+	retryJob     *connect.Client[v1alpha1.RetryJobRequest, v1alpha1.RetryJobResponse]
+	waitJob      *connect.Client[v1alpha1.WaitJobRequest, v1alpha1.WaitJobResponse]
 }
 
 // Read calls lyell.childprocess.v1alpha1.HandleService.Read.
@@ -204,6 +271,36 @@ func (c *handleServiceClient) CreateItem(ctx context.Context, req *connect.Reque
 	return c.createItem.CallUnary(ctx, req)
 }
 
+// SubmitJob calls lyell.childprocess.v1alpha1.HandleService.SubmitJob.
+func (c *handleServiceClient) SubmitJob(ctx context.Context, req *connect.Request[v1alpha1.SubmitJobRequest]) (*connect.Response[v1alpha1.SubmitJobResponse], error) {
+	return c.submitJob.CallUnary(ctx, req)
+}
+
+// GetJob calls lyell.childprocess.v1alpha1.HandleService.GetJob.
+func (c *handleServiceClient) GetJob(ctx context.Context, req *connect.Request[v1alpha1.GetJobRequest]) (*connect.Response[v1alpha1.GetJobResponse], error) {
+	return c.getJob.CallUnary(ctx, req)
+}
+
+// SetJobNice calls lyell.childprocess.v1alpha1.HandleService.SetJobNice.
+func (c *handleServiceClient) SetJobNice(ctx context.Context, req *connect.Request[v1alpha1.SetJobNiceRequest]) (*connect.Response[v1alpha1.SetJobNiceResponse], error) {
+	return c.setJobNice.CallUnary(ctx, req)
+}
+
+// CancelJob calls lyell.childprocess.v1alpha1.HandleService.CancelJob.
+func (c *handleServiceClient) CancelJob(ctx context.Context, req *connect.Request[v1alpha1.CancelJobRequest]) (*connect.Response[v1alpha1.CancelJobResponse], error) {
+	return c.cancelJob.CallUnary(ctx, req)
+}
+
+// RetryJob calls lyell.childprocess.v1alpha1.HandleService.RetryJob.
+func (c *handleServiceClient) RetryJob(ctx context.Context, req *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error) {
+	return c.retryJob.CallUnary(ctx, req)
+}
+
+// WaitJob calls lyell.childprocess.v1alpha1.HandleService.WaitJob.
+func (c *handleServiceClient) WaitJob(ctx context.Context, req *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error) {
+	return c.waitJob.CallUnary(ctx, req)
+}
+
 // HandleServiceHandler is an implementation of the lyell.childprocess.v1alpha1.HandleService
 // service.
 type HandleServiceHandler interface {
@@ -225,6 +322,18 @@ type HandleServiceHandler interface {
 	WriteBlob(context.Context, *connect.ClientStream[v1alpha1.WriteBlobRequest]) (*connect.Response[v1alpha1.WriteBlobResponse], error)
 	// CreateItem は, 出力の item を作る.
 	CreateItem(context.Context, *connect.Request[v1alpha1.CreateItemRequest]) (*connect.Response[v1alpha1.CreateItemResponse], error)
+	// SubmitJob は, 対象範囲内にある自身の revision のジョブを投入する.
+	SubmitJob(context.Context, *connect.Request[v1alpha1.SubmitJobRequest]) (*connect.Response[v1alpha1.SubmitJobResponse], error)
+	// GetJob は, ジョブの現在の状態を返す.
+	GetJob(context.Context, *connect.Request[v1alpha1.GetJobRequest]) (*connect.Response[v1alpha1.GetJobResponse], error)
+	// SetJobNice は, ジョブの nice 値を変える.
+	SetJobNice(context.Context, *connect.Request[v1alpha1.SetJobNiceRequest]) (*connect.Response[v1alpha1.SetJobNiceResponse], error)
+	// CancelJob は, ジョブのキャンセルを要求する.
+	CancelJob(context.Context, *connect.Request[v1alpha1.CancelJobRequest]) (*connect.Response[v1alpha1.CancelJobResponse], error)
+	// RetryJob は, 実行不可のジョブを待機に戻す.
+	RetryJob(context.Context, *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error)
+	// WaitJob は, ジョブが完了するか実行不可になるまで待つ.
+	WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error)
 }
 
 // NewHandleServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -288,6 +397,42 @@ func NewHandleServiceHandler(svc HandleServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(handleServiceMethods.ByName("CreateItem")),
 		connect.WithHandlerOptions(opts...),
 	)
+	handleServiceSubmitJobHandler := connect.NewUnaryHandler(
+		HandleServiceSubmitJobProcedure,
+		svc.SubmitJob,
+		connect.WithSchema(handleServiceMethods.ByName("SubmitJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceGetJobHandler := connect.NewUnaryHandler(
+		HandleServiceGetJobProcedure,
+		svc.GetJob,
+		connect.WithSchema(handleServiceMethods.ByName("GetJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceSetJobNiceHandler := connect.NewUnaryHandler(
+		HandleServiceSetJobNiceProcedure,
+		svc.SetJobNice,
+		connect.WithSchema(handleServiceMethods.ByName("SetJobNice")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceCancelJobHandler := connect.NewUnaryHandler(
+		HandleServiceCancelJobProcedure,
+		svc.CancelJob,
+		connect.WithSchema(handleServiceMethods.ByName("CancelJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceRetryJobHandler := connect.NewUnaryHandler(
+		HandleServiceRetryJobProcedure,
+		svc.RetryJob,
+		connect.WithSchema(handleServiceMethods.ByName("RetryJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceWaitJobHandler := connect.NewUnaryHandler(
+		HandleServiceWaitJobProcedure,
+		svc.WaitJob,
+		connect.WithSchema(handleServiceMethods.ByName("WaitJob")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/lyell.childprocess.v1alpha1.HandleService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case HandleServiceReadProcedure:
@@ -308,6 +453,18 @@ func NewHandleServiceHandler(svc HandleServiceHandler, opts ...connect.HandlerOp
 			handleServiceWriteBlobHandler.ServeHTTP(w, r)
 		case HandleServiceCreateItemProcedure:
 			handleServiceCreateItemHandler.ServeHTTP(w, r)
+		case HandleServiceSubmitJobProcedure:
+			handleServiceSubmitJobHandler.ServeHTTP(w, r)
+		case HandleServiceGetJobProcedure:
+			handleServiceGetJobHandler.ServeHTTP(w, r)
+		case HandleServiceSetJobNiceProcedure:
+			handleServiceSetJobNiceHandler.ServeHTTP(w, r)
+		case HandleServiceCancelJobProcedure:
+			handleServiceCancelJobHandler.ServeHTTP(w, r)
+		case HandleServiceRetryJobProcedure:
+			handleServiceRetryJobHandler.ServeHTTP(w, r)
+		case HandleServiceWaitJobProcedure:
+			handleServiceWaitJobHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -351,4 +508,28 @@ func (UnimplementedHandleServiceHandler) WriteBlob(context.Context, *connect.Cli
 
 func (UnimplementedHandleServiceHandler) CreateItem(context.Context, *connect.Request[v1alpha1.CreateItemRequest]) (*connect.Response[v1alpha1.CreateItemResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.CreateItem is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) SubmitJob(context.Context, *connect.Request[v1alpha1.SubmitJobRequest]) (*connect.Response[v1alpha1.SubmitJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.SubmitJob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) GetJob(context.Context, *connect.Request[v1alpha1.GetJobRequest]) (*connect.Response[v1alpha1.GetJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.GetJob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) SetJobNice(context.Context, *connect.Request[v1alpha1.SetJobNiceRequest]) (*connect.Response[v1alpha1.SetJobNiceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.SetJobNice is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) CancelJob(context.Context, *connect.Request[v1alpha1.CancelJobRequest]) (*connect.Response[v1alpha1.CancelJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.CancelJob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) RetryJob(context.Context, *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.RetryJob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.WaitJob is not implemented"))
 }

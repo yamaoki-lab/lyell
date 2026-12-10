@@ -6,6 +6,7 @@ import "lyell/api/v1alpha1/item.proto";
 import "lyell/api/v1alpha1/item_service.proto";
 import "lyell/api/v1alpha1/link.proto";
 import "lyell/childprocess/v1alpha1/extension_service.proto";
+import "lyell/childprocess/v1alpha1/job.proto";
 
 option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
 
@@ -31,6 +32,18 @@ service HandleService {
   rpc WriteBlob(stream WriteBlobRequest) returns (WriteBlobResponse);
   // CreateItem は, 出力の item を作る.
   rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
+  // SubmitJob は, 対象範囲内にある自身の revision のジョブを投入する.
+  rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse);
+  // GetJob は, ジョブの現在の状態を返す.
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+  // SetJobNice は, ジョブの nice 値を変える.
+  rpc SetJobNice(SetJobNiceRequest) returns (SetJobNiceResponse);
+  // CancelJob は, ジョブのキャンセルを要求する.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+  // RetryJob は, 実行不可のジョブを待機に戻す.
+  rpc RetryJob(RetryJobRequest) returns (RetryJobResponse);
+  // WaitJob は, ジョブが完了するか実行不可になるまで待つ.
+  rpc WaitJob(WaitJobRequest) returns (WaitJobResponse);
 }
 
 // ReadRequest は, Read のリクエスト.

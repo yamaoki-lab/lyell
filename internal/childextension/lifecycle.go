@@ -16,8 +16,11 @@ func (p *Proxy) begin(ctx context.Context, handle any) (c *child, callID string,
 		return nil, "", nil, ctx.Err()
 	}
 	defer func() { <-p.turn }()
+	if err := ctx.Err(); err != nil {
+		return nil, "", nil, err
+	}
 	if c, err = p.running(ctx); err != nil {
-		return nil, "", nil, p.notResponding(ctx, err)
+		return nil, "", nil, err
 	}
 	callID, endLending := c.handles.lend(handle)
 	c.mu.Lock()
@@ -47,7 +50,7 @@ func (p *Proxy) running(ctx context.Context) (*child, error) {
 		p.failed()
 	}
 	if wait := time.Until(p.retryAt); wait > 0 {
-		return nil, fmt.Errorf("失敗が続いているので, 起動し直すまで %v 待ちます", wait)
+		return nil, restartWait{wait}
 	}
 	started, err := p.start(ctx)
 	if err != nil {
@@ -56,6 +59,12 @@ func (p *Proxy) running(ctx context.Context) (*child, error) {
 	}
 	p.current = started
 	return started, nil
+}
+
+type restartWait struct{ time.Duration }
+
+func (e restartWait) Error() string {
+	return fmt.Sprintf("失敗が続いているので, 起動し直すまで %v 待ちます", e.Duration)
 }
 
 // failed は, 起動の失敗かクラッシュを数え, 次に起動するまでの時間を決める. 1 回目の後はすぐに起動し, その後は RestartDelay から倍に延ばし続ける. 止めたままにはしないので, 原因が直れば, サーバを再起動しなくても使えるようになる. 呼び出しが成功すると, 数え直す.

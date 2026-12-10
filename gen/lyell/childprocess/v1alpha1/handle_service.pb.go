@@ -935,7 +935,7 @@ var File_lyell_childprocess_v1alpha1_handle_service_proto protoreflect.FileDescr
 
 const file_lyell_childprocess_v1alpha1_handle_service_proto_rawDesc = "" +
 	"\n" +
-	"0lyell/childprocess/v1alpha1/handle_service.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1dlyell/api/v1alpha1/item.proto\x1a%lyell/api/v1alpha1/item_service.proto\x1a\x1dlyell/api/v1alpha1/link.proto\x1a3lyell/childprocess/v1alpha1/extension_service.proto\"^\n" +
+	"0lyell/childprocess/v1alpha1/handle_service.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1dlyell/api/v1alpha1/item.proto\x1a%lyell/api/v1alpha1/item_service.proto\x1a\x1dlyell/api/v1alpha1/link.proto\x1a3lyell/childprocess/v1alpha1/extension_service.proto\x1a%lyell/childprocess/v1alpha1/job.proto\"^\n" +
 	"\vReadRequest\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x126\n" +
 	"\x06target\x18\x02 \x01(\v2\x1e.lyell.api.v1alpha1.LinkTargetR\x06target\"H\n" +
@@ -982,7 +982,7 @@ const file_lyell_childprocess_v1alpha1_handle_service_proto_rawDesc = "" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x12?\n" +
 	"\arequest\x18\x02 \x01(\v2%.lyell.api.v1alpha1.CreateItemRequestR\arequest\"X\n" +
 	"\x12CreateItemResponse\x12B\n" +
-	"\bresponse\x18\x01 \x01(\v2&.lyell.api.v1alpha1.CreateItemResponseR\bresponse2\xd9\a\n" +
+	"\bresponse\x18\x01 \x01(\v2&.lyell.api.v1alpha1.CreateItemResponseR\bresponse2\xd2\f\n" +
 	"\rHandleService\x12[\n" +
 	"\x04Read\x12(.lyell.childprocess.v1alpha1.ReadRequest\x1a).lyell.childprocess.v1alpha1.ReadResponse\x12i\n" +
 	"\bOpenBlob\x12,.lyell.childprocess.v1alpha1.OpenBlobRequest\x1a-.lyell.childprocess.v1alpha1.OpenBlobResponse0\x01\x12g\n" +
@@ -994,7 +994,14 @@ const file_lyell_childprocess_v1alpha1_handle_service_proto_rawDesc = "" +
 	"\tSetRecord\x12-.lyell.childprocess.v1alpha1.SetRecordRequest\x1a..lyell.childprocess.v1alpha1.SetRecordResponse\x12l\n" +
 	"\tWriteBlob\x12-.lyell.childprocess.v1alpha1.WriteBlobRequest\x1a..lyell.childprocess.v1alpha1.WriteBlobResponse(\x01\x12m\n" +
 	"\n" +
-	"CreateItem\x12..lyell.childprocess.v1alpha1.CreateItemRequest\x1a/.lyell.childprocess.v1alpha1.CreateItemResponseBSZQgithub.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1b\x06proto3"
+	"CreateItem\x12..lyell.childprocess.v1alpha1.CreateItemRequest\x1a/.lyell.childprocess.v1alpha1.CreateItemResponse\x12j\n" +
+	"\tSubmitJob\x12-.lyell.childprocess.v1alpha1.SubmitJobRequest\x1a..lyell.childprocess.v1alpha1.SubmitJobResponse\x12a\n" +
+	"\x06GetJob\x12*.lyell.childprocess.v1alpha1.GetJobRequest\x1a+.lyell.childprocess.v1alpha1.GetJobResponse\x12m\n" +
+	"\n" +
+	"SetJobNice\x12..lyell.childprocess.v1alpha1.SetJobNiceRequest\x1a/.lyell.childprocess.v1alpha1.SetJobNiceResponse\x12j\n" +
+	"\tCancelJob\x12-.lyell.childprocess.v1alpha1.CancelJobRequest\x1a..lyell.childprocess.v1alpha1.CancelJobResponse\x12g\n" +
+	"\bRetryJob\x12,.lyell.childprocess.v1alpha1.RetryJobRequest\x1a-.lyell.childprocess.v1alpha1.RetryJobResponse\x12d\n" +
+	"\aWaitJob\x12+.lyell.childprocess.v1alpha1.WaitJobRequest\x1a,.lyell.childprocess.v1alpha1.WaitJobResponseBSZQgithub.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1b\x06proto3"
 
 var (
 	file_lyell_childprocess_v1alpha1_handle_service_proto_rawDescOnce sync.Once
@@ -1033,6 +1040,18 @@ var file_lyell_childprocess_v1alpha1_handle_service_proto_goTypes = []any{
 	(*Record)(nil),                      // 20: lyell.childprocess.v1alpha1.Record
 	(*v1alpha1.CreateItemRequest)(nil),  // 21: lyell.api.v1alpha1.CreateItemRequest
 	(*v1alpha1.CreateItemResponse)(nil), // 22: lyell.api.v1alpha1.CreateItemResponse
+	(*SubmitJobRequest)(nil),            // 23: lyell.childprocess.v1alpha1.SubmitJobRequest
+	(*GetJobRequest)(nil),               // 24: lyell.childprocess.v1alpha1.GetJobRequest
+	(*SetJobNiceRequest)(nil),           // 25: lyell.childprocess.v1alpha1.SetJobNiceRequest
+	(*CancelJobRequest)(nil),            // 26: lyell.childprocess.v1alpha1.CancelJobRequest
+	(*RetryJobRequest)(nil),             // 27: lyell.childprocess.v1alpha1.RetryJobRequest
+	(*WaitJobRequest)(nil),              // 28: lyell.childprocess.v1alpha1.WaitJobRequest
+	(*SubmitJobResponse)(nil),           // 29: lyell.childprocess.v1alpha1.SubmitJobResponse
+	(*GetJobResponse)(nil),              // 30: lyell.childprocess.v1alpha1.GetJobResponse
+	(*SetJobNiceResponse)(nil),          // 31: lyell.childprocess.v1alpha1.SetJobNiceResponse
+	(*CancelJobResponse)(nil),           // 32: lyell.childprocess.v1alpha1.CancelJobResponse
+	(*RetryJobResponse)(nil),            // 33: lyell.childprocess.v1alpha1.RetryJobResponse
+	(*WaitJobResponse)(nil),             // 34: lyell.childprocess.v1alpha1.WaitJobResponse
 }
 var file_lyell_childprocess_v1alpha1_handle_service_proto_depIdxs = []int32{
 	18, // 0: lyell.childprocess.v1alpha1.ReadRequest.target:type_name -> lyell.api.v1alpha1.LinkTarget
@@ -1051,17 +1070,29 @@ var file_lyell_childprocess_v1alpha1_handle_service_proto_depIdxs = []int32{
 	12, // 13: lyell.childprocess.v1alpha1.HandleService.SetRecord:input_type -> lyell.childprocess.v1alpha1.SetRecordRequest
 	14, // 14: lyell.childprocess.v1alpha1.HandleService.WriteBlob:input_type -> lyell.childprocess.v1alpha1.WriteBlobRequest
 	16, // 15: lyell.childprocess.v1alpha1.HandleService.CreateItem:input_type -> lyell.childprocess.v1alpha1.CreateItemRequest
-	1,  // 16: lyell.childprocess.v1alpha1.HandleService.Read:output_type -> lyell.childprocess.v1alpha1.ReadResponse
-	3,  // 17: lyell.childprocess.v1alpha1.HandleService.OpenBlob:output_type -> lyell.childprocess.v1alpha1.OpenBlobResponse
-	5,  // 18: lyell.childprocess.v1alpha1.HandleService.OwnItems:output_type -> lyell.childprocess.v1alpha1.OwnItemsResponse
-	7,  // 19: lyell.childprocess.v1alpha1.HandleService.GetRecord:output_type -> lyell.childprocess.v1alpha1.GetRecordResponse
-	9,  // 20: lyell.childprocess.v1alpha1.HandleService.MarkRecord:output_type -> lyell.childprocess.v1alpha1.MarkRecordResponse
-	11, // 21: lyell.childprocess.v1alpha1.HandleService.DeleteRecord:output_type -> lyell.childprocess.v1alpha1.DeleteRecordResponse
-	13, // 22: lyell.childprocess.v1alpha1.HandleService.SetRecord:output_type -> lyell.childprocess.v1alpha1.SetRecordResponse
-	15, // 23: lyell.childprocess.v1alpha1.HandleService.WriteBlob:output_type -> lyell.childprocess.v1alpha1.WriteBlobResponse
-	17, // 24: lyell.childprocess.v1alpha1.HandleService.CreateItem:output_type -> lyell.childprocess.v1alpha1.CreateItemResponse
-	16, // [16:25] is the sub-list for method output_type
-	7,  // [7:16] is the sub-list for method input_type
+	23, // 16: lyell.childprocess.v1alpha1.HandleService.SubmitJob:input_type -> lyell.childprocess.v1alpha1.SubmitJobRequest
+	24, // 17: lyell.childprocess.v1alpha1.HandleService.GetJob:input_type -> lyell.childprocess.v1alpha1.GetJobRequest
+	25, // 18: lyell.childprocess.v1alpha1.HandleService.SetJobNice:input_type -> lyell.childprocess.v1alpha1.SetJobNiceRequest
+	26, // 19: lyell.childprocess.v1alpha1.HandleService.CancelJob:input_type -> lyell.childprocess.v1alpha1.CancelJobRequest
+	27, // 20: lyell.childprocess.v1alpha1.HandleService.RetryJob:input_type -> lyell.childprocess.v1alpha1.RetryJobRequest
+	28, // 21: lyell.childprocess.v1alpha1.HandleService.WaitJob:input_type -> lyell.childprocess.v1alpha1.WaitJobRequest
+	1,  // 22: lyell.childprocess.v1alpha1.HandleService.Read:output_type -> lyell.childprocess.v1alpha1.ReadResponse
+	3,  // 23: lyell.childprocess.v1alpha1.HandleService.OpenBlob:output_type -> lyell.childprocess.v1alpha1.OpenBlobResponse
+	5,  // 24: lyell.childprocess.v1alpha1.HandleService.OwnItems:output_type -> lyell.childprocess.v1alpha1.OwnItemsResponse
+	7,  // 25: lyell.childprocess.v1alpha1.HandleService.GetRecord:output_type -> lyell.childprocess.v1alpha1.GetRecordResponse
+	9,  // 26: lyell.childprocess.v1alpha1.HandleService.MarkRecord:output_type -> lyell.childprocess.v1alpha1.MarkRecordResponse
+	11, // 27: lyell.childprocess.v1alpha1.HandleService.DeleteRecord:output_type -> lyell.childprocess.v1alpha1.DeleteRecordResponse
+	13, // 28: lyell.childprocess.v1alpha1.HandleService.SetRecord:output_type -> lyell.childprocess.v1alpha1.SetRecordResponse
+	15, // 29: lyell.childprocess.v1alpha1.HandleService.WriteBlob:output_type -> lyell.childprocess.v1alpha1.WriteBlobResponse
+	17, // 30: lyell.childprocess.v1alpha1.HandleService.CreateItem:output_type -> lyell.childprocess.v1alpha1.CreateItemResponse
+	29, // 31: lyell.childprocess.v1alpha1.HandleService.SubmitJob:output_type -> lyell.childprocess.v1alpha1.SubmitJobResponse
+	30, // 32: lyell.childprocess.v1alpha1.HandleService.GetJob:output_type -> lyell.childprocess.v1alpha1.GetJobResponse
+	31, // 33: lyell.childprocess.v1alpha1.HandleService.SetJobNice:output_type -> lyell.childprocess.v1alpha1.SetJobNiceResponse
+	32, // 34: lyell.childprocess.v1alpha1.HandleService.CancelJob:output_type -> lyell.childprocess.v1alpha1.CancelJobResponse
+	33, // 35: lyell.childprocess.v1alpha1.HandleService.RetryJob:output_type -> lyell.childprocess.v1alpha1.RetryJobResponse
+	34, // 36: lyell.childprocess.v1alpha1.HandleService.WaitJob:output_type -> lyell.childprocess.v1alpha1.WaitJobResponse
+	22, // [22:37] is the sub-list for method output_type
+	7,  // [7:22] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
@@ -1073,6 +1104,7 @@ func file_lyell_childprocess_v1alpha1_handle_service_proto_init() {
 		return
 	}
 	file_lyell_childprocess_v1alpha1_extension_service_proto_init()
+	file_lyell_childprocess_v1alpha1_job_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

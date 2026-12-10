@@ -29,6 +29,9 @@ var reasons = map[string]error{
 	"NO_BLOB":        extension.ErrNoBlob,
 	"HANDLE_CLOSED":  extension.ErrHandleClosed,
 	"NO_RECORD":      extension.ErrNoRecord,
+	"NO_WORKER":      extension.ErrNoWorker,
+	"NO_JOB":         extension.ErrNoJob,
+	"WAIT_IN_JOB":    extension.ErrWaitInJob,
 }
 
 // EncodeError は, ハンドルのエラーを RPC のエラーにする. CreateItem が返す Connect のエラーは, 詳細ごとそのまま渡す.

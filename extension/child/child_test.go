@@ -33,7 +33,11 @@ const name = "test.child"
 // TestMain は, このテスト自身を拡張機能の子プロセスとしても使う.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "serve" {
-		if err := child.Serve(os.Args[2], testExtension{}); err != nil {
+		var ext extension.Extension = testExtension{}
+		if len(os.Args) > 3 && os.Args[3] == "jobs" {
+			ext = jobExtension{}
+		}
+		if err := child.Serve(os.Args[2], ext); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
