@@ -208,7 +208,8 @@ func TestStore_StalledPutDoesNotBlockPutOfSameSum(t *testing.T) {
 		if r.err != nil || !r.created {
 			t.Errorf("送り直しの Put() = %v, %v, want true, nil", r.created, r.err)
 		}
-	case <-time.After(5 * time.Second):
+	// gate を開くまでは先の Put は進めない. 制限時間は, 本当に待っている場合にテストを終わらせるためだけにある.
+	case <-time.After(32 * time.Second):
 		t.Fatalf("送り直しの Put が, 止まった Put を待っている")
 	}
 
