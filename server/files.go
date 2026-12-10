@@ -33,6 +33,7 @@ func (h *openHandle) LendBlob(ctx context.Context, revisionID string) (extension
 		err = fmt.Errorf("blob %s: %w", sum, extension.ErrNotOnMachine)
 	}
 	if err != nil {
+		// Lease が閉じる前に readBlob が成功しても, Lend の時点では Lease が閉じていることがある.
 		return extension.LentFile{}, leaseError(err)
 	}
 	return extension.LentFile{Path: f.Path, File: f.File}, nil
