@@ -19,6 +19,7 @@ import (
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
+	"github.com/yamaoki-lab/lyell/internal/jobqueue"
 )
 
 // itemService は, ItemService の実装. itemstore を呼び, Protobuf のメッセージとの変換, エラーコードの対応, 拡張機能の呼び出しを担う.
@@ -27,6 +28,7 @@ type itemService struct {
 	blobs      *blobstore.Store
 	log        *slog.Logger
 	extensions map[string]extension.Extension
+	jobs       *jobqueue.Queue
 }
 
 func (s *itemService) CreateItem(ctx context.Context, req *connect.Request[apiv1alpha1.CreateItemRequest]) (*connect.Response[apiv1alpha1.CreateItemResponse], error) {

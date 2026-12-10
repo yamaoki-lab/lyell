@@ -26,6 +26,7 @@ import (
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
+	"github.com/yamaoki-lab/lyell/internal/jobqueue"
 )
 
 // Config は, Open に渡す設定. フィールドを追加した時に呼び出し側のコードの変更を不要にするため, 引数を並べずに構造体で受け取る. 指定しなかったフィールドはゼロ値になる.
@@ -38,6 +39,8 @@ type Config struct {
 	Logger *slog.Logger
 	// Extensions は, 起動時に登録する拡張機能. 名前は重複できない.
 	Extensions []extension.Registration
+	// JobCores は, 拡張機能等のバックグラウンドのジョブが, 同時に使うコア数の上限. 1 未満なら, マシンのコア数.
+	JobCores int
 }
 
 // Server は, 開いた DB と blob の保存先を持ち, API を提供する.
@@ -47,6 +50,7 @@ type Server struct {
 	blobs      *blobstore.Store
 	log        *slog.Logger
 	signal     *recordedSignal
+	jobs       *jobqueue.Queue
 }
 
 // Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
@@ -77,7 +81,8 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, errors.Join(err, items.Close())
 	}
 	subscribe(cfg.Extensions, items, signal)
-	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal}, nil
+	jobs := jobqueue.New(jobqueue.Config{Cores: cfg.JobCores, Logger: log})
+	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal, jobs: jobs}, nil
 }
 
 // maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
@@ -86,7 +91,7 @@ const maxMessageBytes = 1 << 20
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions}
+	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions, jobs: s.jobs}
 	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.
@@ -97,11 +102,12 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+itemsPath+"{id}/content", c.item)
 }
 
-// Close は, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
+// Close は, 実行中のジョブをキャンセルして終わるのを待ち, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
 // 拡張機能のストリームは終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, 開いているストリームを閉じる.
 func (s *Server) Close() error {
 	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
 	s.signal.close()
+	s.jobs.Close()
 	return s.items.Close()
 }
 
