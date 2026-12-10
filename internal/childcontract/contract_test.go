@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
 	"github.com/yamaoki-lab/lyell/extension"
 )
@@ -23,6 +24,27 @@ func TestError_KeepsKnownErrors(t *testing.T) {
 	}
 	if got := EncodeError(nil); got != nil {
 		t.Errorf("EncodeError(nil) = %v", got)
+	}
+}
+
+func TestDecodeError_KeepsUnrecognizedErrors(t *testing.T) {
+	for _, tt := range []struct{ domain, reason string }{
+		{"another.service", "OUT_OF_SCOPE"},
+		{domain, "FUTURE_REASON"},
+	} {
+		want := connect.NewError(connect.CodeFailedPrecondition, errors.New("拒否"))
+		detail, err := connect.NewErrorDetail(&errdetails.ErrorInfo{Domain: tt.domain, Reason: tt.reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.AddDetail(detail)
+		if got := DecodeError(want); got != want {
+			t.Errorf("DecodeError(%s/%s) = %v, want 元の Connect エラー", tt.domain, tt.reason, got)
+		}
+	}
+	want := errors.New("通常のエラー")
+	if got := DecodeError(want); got != want {
+		t.Errorf("DecodeError() = %v, want %v", got, want)
 	}
 }
 
