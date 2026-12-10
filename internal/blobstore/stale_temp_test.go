@@ -22,6 +22,7 @@ func TestLocalStore_RemoveStaleTempRemovesOnlyOldPutFiles(t *testing.T) {
 	files := map[string]time.Time{
 		"put-old":    old,    // 消す
 		"put-recent": recent, // 別のプロセスが書いている途中かもしれないので残す
+		"adopt-old":  old,    // AdoptFile の一時ディレクトリではないので残す
 		"other-old":  old,    // Put の一時ファイルではないので残す
 	}
 	for name, mtime := range files {
@@ -44,7 +45,7 @@ func TestLocalStore_RemoveStaleTempRemovesOnlyOldPutFiles(t *testing.T) {
 	if err := NewLocalStore(root).RemoveStaleTemp(); err != nil {
 		t.Fatalf("RemoveStaleTemp() error = %v, want nil", err)
 	}
-	for _, name := range []string{"put-old", "put-recent", "other-old", "put-dir"} {
+	for _, name := range []string{"put-old", "put-recent", "adopt-old", "other-old", "put-dir"} {
 		_, err := os.Lstat(filepath.Join(dir, name))
 		if exists, want := err == nil, name != "put-old"; exists != want {
 			t.Errorf("%s が残っている = %v, want %v (statErr = %v)", name, exists, want, err)

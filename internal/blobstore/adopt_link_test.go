@@ -13,9 +13,16 @@ func TestLease_AdoptRejectsHardLink(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("ハードリンクの数を取れない")
 	}
-	local := NewLocalStore(t.TempDir())
-	for name, backend := range map[string]Backend{"LocalStore": local, "Lender でない": plainBackend{NewLocalStore(t.TempDir())}} {
+	for _, name := range []string{"LocalStore", "Lender でないストア"} {
+		local := NewLocalStore(t.TempDir())
+		var backend Backend = local
+		if name == "Lender でないストア" {
+			backend = plainBackend{local}
+		}
 		e, path := adoptLease(t, backend, "out")
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
 		// 外のファイルとハードリンクされたファイルを取り込むと, 外から blob を書き換えられる.
 		outside := filepath.Join(filepath.Dir(path), "..", "outside")
 		if err := os.Link(path, outside); err != nil {
@@ -24,8 +31,8 @@ func TestLease_AdoptRejectsHardLink(t *testing.T) {
 		if _, _, err := e.Adopt(t.Context(), "out"); err == nil {
 			t.Errorf("%s: Adopt() error = nil, want error", name)
 		}
-		if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("%s: 外のファイル = %v, %v, want 0600 のまま", name, info, err)
+		if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: 外のファイル = %v, %v, want 0640 のまま", name, info, err)
 		}
 		if _, err := os.Stat(local.path(sumOf("output"))); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: blob の Stat() error = %v, want ErrNotExist", name, err)
