@@ -23,6 +23,8 @@ type Lender interface {
 	CloneBlob(sum Sum, dst string) error
 	// LinkBlob は, blob のハードリンクを dst に作る. dst への書き込みは blob を書き換える.
 	LinkBlob(sum Sum, dst string) error
+	// AdoptFile は, LendDir の下のファイル path を移動して blob にし, その SHA-256 とバイト数を返す. 同じ blob が既にあれば, それを残す.
+	AdoptFile(ctx context.Context, path string) (Sum, int64, error)
 }
 
 // ModifiedError は, blob とデータを共有するファイルが, 貸し出している間に書き換えられたこと. blob も壊れている.
@@ -32,7 +34,7 @@ func (e *ModifiedError) Error() string {
 	return fmt.Sprintf("貸し出した blob %s の中身が変わっています", e.Sum)
 }
 
-// Lending は, blob をファイルとして貸し出す.
+// Lending は, blob をファイルとして貸し出し, 作業ディレクトリのファイルを blob として取り込む.
 type Lending struct {
 	store     *Store
 	lender    Lender // Backend が実装していなければ nil

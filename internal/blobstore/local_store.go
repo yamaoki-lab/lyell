@@ -75,7 +75,11 @@ func (s *LocalStore) write(ctx context.Context, data io.Reader, name func() Sum)
 		return false, err
 	}
 
-	sum := name()
+	return s.placeSynced(ctx, name(), tmpPath)
+}
+
+// placeSynced は, 中身を fsync した読み取り専用の一時ファイルを, sum の blob として置き, 名前を永続化する.
+func (s *LocalStore) placeSynced(ctx context.Context, sum Sum, tmpPath string) (created bool, err error) {
 	finalPath := s.path(sum)
 	if err := mkdirAllDurable(filepath.Dir(finalPath)); err != nil {
 		return false, err
