@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -172,4 +173,39 @@ func TestJobService_WatchRelistsAfterLoss(t *testing.T) {
 		}
 	}
 	t.Errorf("relist が届かない: %v", watch.Err())
+}
+
+func TestJobService_WatchClosesWatcher(t *testing.T) {
+	q := jobqueue.New(jobqueue.Config{})
+	defer q.Close()
+	_, handler := newJobServiceHandler(q)
+	exited := make(chan struct{})
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(exited)
+		handler.ServeHTTP(w, r)
+	}))
+	defer hs.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	c := apiv1alpha1connect.NewJobServiceClient(hs.Client(), hs.URL)
+	watch, err := c.WatchJobs(ctx, connect.NewRequest(&apiv1alpha1.WatchJobsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watch.Close() }()
+	if !watch.Receive() || !watch.Msg().GetRelist() {
+		t.Fatalf("WatchJobs の最初の応答 = %v, %v, want relist", watch.Msg(), watch.Err())
+	}
+	if got := q.WatcherCount(); got != 1 {
+		t.Errorf("接続中の watcher = %d, want 1", got)
+	}
+	cancel()
+	select {
+	case <-exited:
+	case <-time.After(20 * time.Second):
+		t.Fatal("キャンセル後も WatchJobs が終わらない")
+	}
+	if got := q.WatcherCount(); got != 0 {
+		t.Errorf("切断後の watcher = %d, want 0", got)
+	}
 }
