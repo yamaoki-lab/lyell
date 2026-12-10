@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package lyell.collection.v1alpha1;
+
+import "lyell/api/v1alpha1/item.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/collection/v1alpha1;collectionv1alpha1";
+
+// Collection は, 拡張機能 lyell.collection の item の revision が extension_data に持つデータ.
+message Collection {
+  // format は, コレクションの使われ方を表す文字列. 拡張機能は読み取らない.
+  string format = 1;
+  // references は, 参照の一覧. 順序を保ち, 同じ参照先を複数回含められる.
+  repeated Reference references = 2;
+}
+
+// Reference は, 他の item または revision への参照.
+message Reference {
+  // target は, 参照先.
+  oneof target {
+    // revision_id は, 固定された参照先の revision の ID.
+    string revision_id = 1;
+    // item は, head に追従する参照先の item.
+    ItemReference item = 2;
+  }
+  // tags は, このコレクションで参照先が何のためのものか (main 等) を表す文字列. 拡張機能は読み取らない.
+  repeated string tags = 3;
+}
+
+// ItemReference は, head に追従する, item への参照.
+message ItemReference {
+  // item_id は, 参照先の item の ID.
+  string item_id = 1;
+  // resolved_revision_id は, コレクションの revision を作成した時点の, item の head の revision の ID. コレクションを作成したマシンに item が無く, 解決できなかった場合は空.
+  string resolved_revision_id = 2;
+}
+
+// Listing は, コレクションを開いた時に JSON で返す一覧.
+message Listing {
+  // format は, コレクションの format.
+  string format = 1;
+  // entries は, 参照の一覧. Collection の references と同じ順に並ぶ.
+  repeated ListingEntry entries = 2;
+}
+
+// ListingEntry は, 開いた時点で解決した参照. コレクションへの参照も, その中身は開かない.
+message ListingEntry {
+  // item_id は, 参照先の item の ID. 固定された参照先の revision がこのマシンに無い場合は空.
+  string item_id = 1;
+  // revision_id は, 解決先の revision の ID. 固定された参照では, 参照先そのもの. item への参照では, コレクションの head を開いた場合は item の現在の head, 古い revision を開いた場合は記録された revision. 解決できない場合は空.
+  string revision_id = 2;
+  // pinned は, revision に固定された参照であること. false なら item の head に追従する.
+  bool pinned = 3;
+  // tags は, 参照の tags.
+  repeated string tags = 4;
+  // available は, 解決先の revision とその中身の記録がこのマシンにあること. false の場合, kind と name は存在しない. blob があるかどうかは確認しない.
+  bool available = 5;
+  // kind は, 参照先の item の種類.
+  lyell.api.v1alpha1.ItemKind kind = 6;
+  // name は, 解決先の revision の名前.
+  string name = 7;
+}

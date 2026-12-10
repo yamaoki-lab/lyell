@@ -1,0 +1,364 @@
+package collection_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/yamaoki-lab/lyell/extension"
+	"github.com/yamaoki-lab/lyell/extension/collection"
+	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
+	collectionv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/collection/v1alpha1"
+	"github.com/yamaoki-lab/lyell/internal/blobstore"
+	"github.com/yamaoki-lab/lyell/internal/itemstore"
+	"github.com/yamaoki-lab/lyell/server"
+)
+
+const (
+	asset         = apiv1alpha1.ItemKind_ITEM_KIND_ASSET
+	extensionKind = apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION
+)
+
+type fixture struct {
+	t      *testing.T
+	dir    string
+	hs     *httptest.Server
+	client apiv1alpha1connect.ItemServiceClient
+}
+
+// start は, dir の DB を開いたサーバを起動する.
+func start(t *testing.T, dir string, extensions ...extension.Registration) fixture {
+	t.Helper()
+	s, err := server.Open(t.Context(), server.Config{DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs"), Extensions: extensions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	mux := http.NewServeMux()
+	s.Register(mux)
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+	return fixture{t, dir, hs, apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)}
+}
+
+func (f fixture) do(method, path, body string) (*http.Response, []byte) {
+	f.t.Helper()
+	req, err := http.NewRequestWithContext(f.t.Context(), method, f.hs.URL+"/lyell/api/v1alpha1/"+path, strings.NewReader(body))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	resp, err := f.hs.Client().Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return resp, got
+}
+
+func (f fixture) asset(name string) *apiv1alpha1.Item {
+	f.t.Helper()
+	sum := sha256.Sum256([]byte(name))
+	sha := hex.EncodeToString(sum[:])
+	if resp, body := f.do("PUT", "blobs/sha256/"+sha, name); resp.StatusCode >= 300 {
+		f.t.Fatalf("PUT = %d %s", resp.StatusCode, body)
+	}
+	resp, err := f.client.CreateItem(f.t.Context(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{Kind: asset, Content: &apiv1alpha1.RevisionContent{BlobSha256: sha, Name: name}}))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return resp.Msg.GetItem()
+}
+
+func (f fixture) commit(req *apiv1alpha1.CommitRevisionRequest) string {
+	f.t.Helper()
+	resp, err := f.client.CommitRevision(f.t.Context(), connect.NewRequest(req))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return resp.Msg.GetRevision().GetId()
+}
+
+func (f fixture) build(refs ...*collectionv1alpha1.Reference) (*apiv1alpha1.RevisionContent, *apiv1alpha1.LinkList) {
+	f.t.Helper()
+	data, links, err := collection.Build(f.t.Context(), collection.ClientHeads(f.client), "test.session", refs)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return &apiv1alpha1.RevisionContent{ExtensionData: data}, &apiv1alpha1.LinkList{Links: links}
+}
+
+func (f fixture) create(content *apiv1alpha1.RevisionContent, links *apiv1alpha1.LinkList) (*apiv1alpha1.Item, error) {
+	resp, err := f.client.CreateItem(f.t.Context(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{Kind: extensionKind, Extension: collection.Name, Content: content, Links: links}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetItem(), nil
+}
+
+func (f fixture) mustCreate(refs ...*collectionv1alpha1.Reference) *apiv1alpha1.Item {
+	f.t.Helper()
+	item, err := f.create(f.build(refs...))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return item
+}
+
+// wantListing は, revision を開いて得られる一覧を確かめる.
+func (f fixture) wantListing(name, revision string, want ...*collectionv1alpha1.ListingEntry) {
+	f.t.Helper()
+	resp, body := f.do("GET", "revisions/"+revision+"/content", "")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+		f.t.Fatalf("%s: 応答 = %d %q %s", name, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	got := &collectionv1alpha1.Listing{}
+	if err := protojson.Unmarshal(body, got); err != nil {
+		f.t.Fatal(err)
+	}
+	if wanted := (&collectionv1alpha1.Listing{Format: "test.session", Entries: want}); !proto.Equal(got, wanted) {
+		f.t.Errorf("%s:\n got %v\nwant %v", name, got, wanted)
+	}
+}
+
+// exec は, API では作れない状態を DB に直接作る.
+func (f fixture) exec(query string, ids ...string) {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "lyell.db"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		raw := uuid.MustParse(id)
+		args[i] = raw[:]
+	}
+	if _, err := db.Exec(query, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func pinned(id string, tags ...string) *collectionv1alpha1.Reference {
+	return &collectionv1alpha1.Reference{Target: &collectionv1alpha1.Reference_RevisionId{RevisionId: id}, Tags: tags}
+}
+
+func following(id string, tags ...string) *collectionv1alpha1.Reference {
+	return resolved(id, "", tags...)
+}
+
+func resolved(id, revision string, tags ...string) *collectionv1alpha1.Reference {
+	return &collectionv1alpha1.Reference{Target: &collectionv1alpha1.Reference_Item{Item: &collectionv1alpha1.ItemReference{ItemId: id, ResolvedRevisionId: revision}}, Tags: tags}
+}
+
+func TestCollection_Listing(t *testing.T) {
+	f := start(t, t.TempDir(), collection.Registration())
+	a, missingItem, missingRevision := f.asset("a"), uuid.NewString(), uuid.NewString()
+	refs := []*collectionv1alpha1.Reference{
+		following(a.GetId(), "main", "main"), pinned(a.GetHead()), following(a.GetId()), following(missingItem), pinned(missingRevision),
+	}
+	c := f.mustCreate(refs...)
+	if refs[0].GetItem().GetResolvedRevisionId() != "" {
+		t.Error("Build() が引数の参照を変更した")
+	}
+	entry := func(revision, name string, pinned bool, tags ...string) *collectionv1alpha1.ListingEntry {
+		return &collectionv1alpha1.ListingEntry{ItemId: a.GetId(), RevisionId: revision, Pinned: pinned, Tags: tags, Available: true, Kind: asset, Name: name}
+	}
+	absent := []*collectionv1alpha1.ListingEntry{{ItemId: missingItem}, {RevisionId: missingRevision, Pinned: true}}
+	f.wantListing("作成直後", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
+		entry(a.GetHead(), "a", false, "main", "main"), entry(a.GetHead(), "a", true), entry(a.GetHead(), "a", false),
+	}, absent...)...)
+
+	// コレクションの head は item の現在の head を, 固定された参照は元の revision を示す.
+	moved := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: a.GetId(), ExpectedHead: a.GetHead(), Content: &apiv1alpha1.RevisionContent{Name: "moved"}})
+	f.wantListing("参照先の更新後の head", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
+		entry(moved, "moved", false, "main", "main"), entry(a.GetHead(), "a", true), entry(moved, "moved", false),
+	}, absent...)...)
+
+	// 古い revision は, 作成した時点で解決された revision を示す.
+	content, links := f.build(following(a.GetId()))
+	next := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: c.GetId(), ExpectedHead: c.GetHead(), Content: content, Links: links})
+	f.wantListing("コレクションの新しい head", next, entry(moved, "moved", false))
+	f.wantListing("コレクションの古い revision", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
+		entry(a.GetHead(), "a", false, "main", "main"), entry(a.GetHead(), "a", true), entry(a.GetHead(), "a", false),
+	}, absent...)...)
+
+	f.exec("UPDATE revisions SET created_at = NULL, author_user = NULL, author_machine = NULL, blob_sha256 = NULL, blob_size = NULL, body = NULL WHERE id = ?", a.GetHead())
+	thinned := func(pinned bool, tags ...string) *collectionv1alpha1.ListingEntry {
+		return &collectionv1alpha1.ListingEntry{ItemId: a.GetId(), RevisionId: a.GetHead(), Pinned: pinned, Tags: tags}
+	}
+	f.wantListing("間引かれた参照先", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{thinned(false, "main", "main"), thinned(true), thinned(false)}, absent...)...)
+
+	if resp, body := f.do("HEAD", "items/"+c.GetId()+"/content", ""); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" || len(body) != 0 {
+		t.Errorf("HEAD = %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+}
+
+func TestCollection_Cycle(t *testing.T) {
+	f := start(t, t.TempDir(), collection.Registration())
+	first := f.mustCreate()
+	second := f.mustCreate(following(first.GetId()))
+	content, links := f.build(following(second.GetId()))
+	head := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: first.GetId(), ExpectedHead: first.GetHead(), Content: content, Links: links})
+	f.wantListing("1 つ目", head, &collectionv1alpha1.ListingEntry{ItemId: second.GetId(), RevisionId: second.GetHead(), Available: true, Kind: extensionKind})
+	f.wantListing("2 つ目", second.GetHead(), &collectionv1alpha1.ListingEntry{ItemId: first.GetId(), RevisionId: head, Available: true, Kind: extensionKind})
+}
+
+func TestCollection_Validate(t *testing.T) {
+	f := start(t, t.TempDir(), collection.Registration())
+	a, b := f.asset("a"), f.asset("b")
+	required := func(target *apiv1alpha1.LinkTarget) *apiv1alpha1.Link {
+		return &apiv1alpha1.Link{Type: apiv1alpha1.LinkType_LINK_TYPE_REQUIRED, Target: target}
+	}
+	item := func(id string) *apiv1alpha1.LinkTarget {
+		return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_ItemId{ItemId: id}}
+	}
+	revision := func(id string) *apiv1alpha1.LinkTarget {
+		return &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: id}}
+	}
+	missing := uuid.NewString()
+	moved := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: a.GetId(), ExpectedHead: a.GetHead(), Content: &apiv1alpha1.RevisionContent{Name: "moved"}})
+	one := func(refs ...*collectionv1alpha1.Reference) []byte {
+		data, err := proto.Marshal(&collectionv1alpha1.Collection{References: refs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, tt := range []struct {
+		name  string
+		data  []byte
+		links []*apiv1alpha1.Link
+		ok    bool
+	}{
+		{name: "空", ok: true},
+		{name: "現在の head", data: one(resolved(a.GetId(), moved)), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(moved))}, ok: true},
+		{name: "head でなくなった revision", data: one(resolved(a.GetId(), a.GetHead())), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(a.GetHead()))}, ok: true},
+		{name: "他の種類のリンク", data: one(pinned(moved)), links: []*apiv1alpha1.Link{required(revision(moved)), {Type: apiv1alpha1.LinkType_LINK_TYPE_BELONGS_TO, Target: item(b.GetId())}}, ok: true},
+		{name: "メッセージでない", data: []byte{0xff}},
+		{name: "参照先が無い", data: one(&collectionv1alpha1.Reference{Tags: []string{"main"}})},
+		{name: "リンクが足りない", data: one(resolved(a.GetId(), moved)), links: []*apiv1alpha1.Link{required(item(a.GetId()))}},
+		{name: "リンクが余分", data: one(pinned(moved)), links: []*apiv1alpha1.Link{required(revision(moved)), required(item(b.GetId()))}},
+		{name: "リンクの種類が違う", data: one(pinned(moved)), links: []*apiv1alpha1.Link{{Type: apiv1alpha1.LinkType_LINK_TYPE_DERIVED_FROM, Target: revision(moved)}}},
+		{name: "item と revision の取り違え", data: one(pinned(a.GetId())), links: []*apiv1alpha1.Link{required(item(a.GetId()))}},
+		{name: "別の item の revision", data: one(resolved(a.GetId(), b.GetHead())), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(b.GetHead()))}},
+		{name: "確かめられない解決先", data: one(resolved(a.GetId(), missing)), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(missing))}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.create(&apiv1alpha1.RevisionContent{ExtensionData: tt.data}, &apiv1alpha1.LinkList{Links: tt.links})
+			if tt.ok && err != nil || !tt.ok && connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("CreateItem() error = %v, want 受理 = %t", err, tt.ok)
+			}
+		})
+	}
+
+	c := f.mustCreate(following(a.GetId()))
+	_, err := f.client.CommitRevision(t.Context(), connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{ItemId: c.GetId(), ExpectedHead: c.GetHead(), Links: &apiv1alpha1.LinkList{}}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("リンクだけを消す CommitRevision() error = %v, want INVALID_ARGUMENT", err)
+	}
+}
+
+func TestBuild_ReturnsOtherErrors(t *testing.T) {
+	want := errors.New("通信の失敗")
+	_, _, err := collection.Build(t.Context(), func(context.Context, string) (string, error) { return "", want }, "", []*collectionv1alpha1.Reference{following(uuid.NewString())})
+	if !errors.Is(err, want) {
+		t.Errorf("Build() error = %v, want %v", err, want)
+	}
+}
+
+// maker は, 開いた時に, リンク先をまとめたコレクションを出力する拡張機能.
+type maker struct{}
+
+func (maker) Validate(context.Context, extension.ValidateRequest) error { return nil }
+
+func (maker) ReviewRecords(context.Context, extension.ReviewRequest) error { return nil }
+
+func (maker) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
+	var refs []*collectionv1alpha1.Reference
+	for _, link := range req.Revision.GetLinks().GetLinks() {
+		refs = append(refs, following(link.GetTarget().GetItemId()))
+	}
+	data, links, err := collection.Build(ctx, collection.HandleHeads(req.Handle), "test.session", refs)
+	if err != nil {
+		return extension.OpenResult{}, err
+	}
+	made, err := req.Handle.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{
+		Kind: extensionKind, Extension: collection.Name,
+		Content: &apiv1alpha1.RevisionContent{ExtensionData: data}, Links: &apiv1alpha1.LinkList{Links: links},
+	})
+	return extension.OpenResult{RevisionID: made.GetRevision().GetId()}, err
+}
+
+func TestCollection_MadeByExtension(t *testing.T) {
+	f := start(t, t.TempDir(), collection.Registration(), extension.Registration{Name: "test.maker", Extension: maker{}})
+	a, missing := f.asset("a"), uuid.NewString()
+	list := &apiv1alpha1.LinkList{}
+	for _, id := range []string{a.GetId(), missing} {
+		list.Links = append(list.Links, &apiv1alpha1.Link{Type: apiv1alpha1.LinkType_LINK_TYPE_REQUIRED, Target: &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_ItemId{ItemId: id}}})
+	}
+	source, err := f.client.CreateItem(t.Context(), connect.NewRequest(&apiv1alpha1.CreateItemRequest{Kind: extensionKind, Extension: "test.maker", Links: list}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := f.do("GET", "items/"+source.Msg.GetItem().GetId()+"/content", "")
+	got := &collectionv1alpha1.Listing{}
+	if err := protojson.Unmarshal(body, got); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("開いた結果 = %d %s, %v", resp.StatusCode, body, err)
+	}
+	available := map[string]bool{}
+	for _, entry := range got.GetEntries() {
+		available[entry.GetItemId()] = entry.GetAvailable()
+	}
+	if len(available) != 2 || !available[a.GetId()] || available[missing] {
+		t.Errorf("一覧 = %v, want a だけがこのマシンにある 2 件", got)
+	}
+}
+
+// TestCollection_WithoutExtension は, 拡張機能を登録しなくても, 参照先がリンクで保持され, 辿られることを確かめる.
+func TestCollection_WithoutExtension(t *testing.T) {
+	dir := t.TempDir()
+	with := start(t, dir, collection.Registration())
+	a := with.asset("a")
+	kept := with.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: a.GetId(), ExpectedHead: a.GetHead(), Content: &apiv1alpha1.RevisionContent{Name: "kept"}})
+	c := with.mustCreate(following(a.GetId()))
+	// head を戻し, コレクションの記録だけが kept を参照する状態にする.
+	with.exec("UPDATE items SET head = ? WHERE id = ?", a.GetHead(), a.GetId())
+
+	f := start(t, dir)
+	if _, err := f.create(f.build(following(a.GetId()))); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("CreateItem() error = %v, want FAILED_PRECONDITION", err)
+	}
+	if resp, body := f.do("GET", "items/"+c.GetId()+"/content", ""); resp.StatusCode == http.StatusOK {
+		t.Errorf("開いた結果 = 200 %s, want 失敗", body)
+	}
+	items, err := itemstore.Open(t.Context(), itemstore.Config{Path: filepath.Join(dir, "lyell.db"), Blobs: blobstore.New(blobstore.NewLocalStore(filepath.Join(dir, "blobs")))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = items.Close() }()
+	if protected, err := items.Protected(t.Context(), itemstore.ID(uuid.MustParse(kept))); err != nil || !protected {
+		t.Errorf("Protected() = %t, %v, want true", protected, err)
+	}
+	found, err := items.ExtensionItemsReaching(t.Context(), collection.Name, itemstore.LinkTarget{Item: itemstore.ID(uuid.MustParse(a.GetId()))}, itemstore.ID{}, 10)
+	if err != nil || len(found) != 1 || found[0].ID.String() != c.GetId() {
+		t.Errorf("ExtensionItemsReaching() = %v, %v, want コレクション", found, err)
+	}
+}
