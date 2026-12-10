@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+import "lyell/api/v1alpha1/item.proto";
+import "lyell/api/v1alpha1/item_service.proto";
+import "lyell/api/v1alpha1/link.proto";
+import "lyell/childprocess/v1alpha1/extension_service.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// HandleService は, Lyell が拡張機能の子プロセスに提供する, ハンドルの操作. 各メソッドの意味は, Go のパッケージ extension のハンドルと同じ.
+// 全てのリクエストの call_id は, ExtensionService の進行中の呼び出しを指す. Lyell は毎回, その呼び出しの対象範囲かを確かめる.
+// パッケージ extension のエラーは, domain が lyell.childprocess の google.rpc.ErrorInfo の reason で伝える.
+service HandleService {
+  // Read は, 対象範囲の revision を返す.
+  rpc Read(ReadRequest) returns (ReadResponse);
+  // OpenBlob は, 読んだ revision の blob のバイト列を返す.
+  rpc OpenBlob(OpenBlobRequest) returns (stream OpenBlobResponse);
+  // OwnItems は, この拡張機能の item の head を 1 ページ返す.
+  rpc OwnItems(OwnItemsRequest) returns (OwnItemsResponse);
+  // GetRecord は, 記録を返す.
+  rpc GetRecord(GetRecordRequest) returns (GetRecordResponse);
+  // MarkRecord は, 記録に使用中の印を付ける.
+  rpc MarkRecord(MarkRecordRequest) returns (MarkRecordResponse);
+  // DeleteRecord は, 記録を削除する.
+  rpc DeleteRecord(DeleteRecordRequest) returns (DeleteRecordResponse);
+  // SetRecord は, 記録を書く.
+  rpc SetRecord(SetRecordRequest) returns (SetRecordResponse);
+  // WriteBlob は, バイト列を blob として保存する. call_id は最初のリクエストだけが持つ.
+  rpc WriteBlob(stream WriteBlobRequest) returns (WriteBlobResponse);
+  // CreateItem は, 出力の item を作る.
+  rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
+}
+
+// ReadRequest は, Read のリクエスト.
+message ReadRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // target は, 読む対象.
+  lyell.api.v1alpha1.LinkTarget target = 2;
+}
+
+// ReadResponse は, Read のレスポンス.
+message ReadResponse {
+  // revision は, 読んだ revision.
+  lyell.api.v1alpha1.Revision revision = 1;
+}
+
+// OpenBlobRequest は, OpenBlob のリクエスト.
+message OpenBlobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // revision_id は, revision の ID.
+  string revision_id = 2;
+}
+
+// OpenBlobResponse は, OpenBlob のレスポンス.
+message OpenBlobResponse {
+  // data は, バイト列の続き.
+  bytes data = 1;
+}
+
+// OwnItemsRequest は, OwnItems のリクエスト.
+message OwnItemsRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // target は, リンクの連鎖で届く先.
+  lyell.api.v1alpha1.LinkTarget target = 2;
+  // after は, 前のページの最後の item の ID.
+  string after = 3;
+}
+
+// OwnItemsResponse は, OwnItems のレスポンス.
+message OwnItemsResponse {
+  // revisions は, head の revision.
+  repeated lyell.api.v1alpha1.Revision revisions = 1;
+}
+
+// GetRecordRequest は, GetRecord のリクエスト.
+message GetRecordRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 記録のキー.
+  bytes key = 2;
+}
+
+// GetRecordResponse は, GetRecord のレスポンス.
+message GetRecordResponse {
+  // record は, 記録.
+  Record record = 1;
+}
+
+// MarkRecordRequest は, MarkRecord のリクエスト.
+message MarkRecordRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 記録のキー.
+  bytes key = 2;
+}
+
+// MarkRecordResponse は, MarkRecord のレスポンス.
+message MarkRecordResponse {}
+
+// DeleteRecordRequest は, DeleteRecord のリクエスト.
+message DeleteRecordRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 記録のキー.
+  bytes key = 2;
+}
+
+// DeleteRecordResponse は, DeleteRecord のレスポンス.
+message DeleteRecordResponse {}
+
+// SetRecordRequest は, SetRecord のリクエスト.
+message SetRecordRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // key は, 記録のキー.
+  bytes key = 2;
+  // revision_id は, 出力の revision の ID.
+  string revision_id = 3;
+}
+
+// SetRecordResponse は, SetRecord のレスポンス.
+message SetRecordResponse {}
+
+// WriteBlobRequest は, WriteBlob のリクエスト.
+message WriteBlobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // data は, バイト列の続き.
+  bytes data = 2;
+}
+
+// WriteBlobResponse は, WriteBlob のレスポンス.
+message WriteBlobResponse {
+  // sha256 は, blob の SHA-256.
+  string sha256 = 1;
+  // size は, バイト数.
+  int64 size = 2;
+}
+
+// CreateItemRequest は, CreateItem のリクエスト.
+message CreateItemRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // request は, API の CreateItem と同じリクエスト.
+  lyell.api.v1alpha1.CreateItemRequest request = 2;
+}
+
+// CreateItemResponse は, CreateItem のレスポンス.
+message CreateItemResponse {
+  // response は, API の CreateItem と同じレスポンス.
+  lyell.api.v1alpha1.CreateItemResponse response = 1;
+}
