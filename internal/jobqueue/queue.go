@@ -143,11 +143,12 @@ type Queue struct {
 	failed   []*job // 失敗した順
 	held     int    // 実行中のジョブが占有しているコア数
 	next     int64
+	watchers map[*Watcher]struct{}
 }
 
 // New は, 空のキューを返す.
 func New(cfg Config) *Queue {
-	q := &Queue{log: cfg.Logger, cores: cfg.Cores}
+	q := &Queue{log: cfg.Logger, cores: cfg.Cores, watchers: make(map[*Watcher]struct{})}
 	if q.cores < 1 {
 		q.cores = runtime.NumCPU()
 	}
@@ -210,6 +211,7 @@ func (q *Queue) stop(j *job) {
 	case StateRunning:
 		j.State = StateCanceling
 		j.cancel()
+		q.notify(j)
 	case StateWaiting, StateBlocked:
 		q.settle(j, StateCanceled, nil)
 	}
@@ -232,6 +234,7 @@ func (q *Queue) settle(j *job, state State, err error) {
 			q.remove((*list)[0])
 		}
 	}
+	q.notify(j)
 }
 
 // remove は, 終わったジョブを一覧から除く.
@@ -277,6 +280,7 @@ func (q *Queue) start(j *job, cores int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	j.State, j.Progress, j.cancel, j.held = StateRunning, 0, cancel, cores
 	q.held += cores
+	q.notify(j)
 	run := j.run
 	q.wg.Go(func() {
 		defer cancel()
@@ -324,6 +328,7 @@ func (q *Queue) report(j *job, progress float64, text string) {
 		progress = 0
 	}
 	j.Progress, j.Text = min(progress, 1), text
+	q.notify(j)
 }
 
 // Owner は, 名前 name のオーナーとしてキューを扱う. 他のオーナーのジョブにはアクセスできない. 拡張機能は自身の名前を使う. 拡張機能の名前は必ず "." を含むので, Lyell 自身の処理は "." の無い名前を使う.
@@ -378,6 +383,7 @@ func (o Owner) Submit(spec Spec) (current Job, added bool, err error) {
 	}
 	at, _ := slices.BinarySearchFunc(q.jobs, position, func(j *job, p int64) int { return int(j.Position - p) })
 	q.jobs = slices.Insert(q.jobs, at, j)
+	q.notify(j)
 	q.dispatch()
 	return j.snapshot(), true, nil
 }
@@ -391,6 +397,7 @@ func (o Owner) Find(key []byte) (Job, error) {
 func (o Owner) SetNice(key []byte, nice int) (Job, error) {
 	return o.update(key, func(j *job) error {
 		j.Nice = clampNice(nice)
+		o.q.notify(j)
 		o.q.dispatch()
 		return nil
 	})
@@ -414,6 +421,7 @@ func (o Owner) Retry(key []byte) (Job, error) {
 			return ErrNotBlocked
 		}
 		j.State, j.Err, j.stopped = StateWaiting, nil, make(chan struct{})
+		o.q.notify(j)
 		o.q.dispatch()
 		return nil
 	})
