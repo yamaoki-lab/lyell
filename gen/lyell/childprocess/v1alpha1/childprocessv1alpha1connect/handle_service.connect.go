@@ -67,6 +67,12 @@ const (
 	HandleServiceRetryJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/RetryJob"
 	// HandleServiceWaitJobProcedure is the fully-qualified name of the HandleService's WaitJob RPC.
 	HandleServiceWaitJobProcedure = "/lyell.childprocess.v1alpha1.HandleService/WaitJob"
+	// HandleServiceLendBlobProcedure is the fully-qualified name of the HandleService's LendBlob RPC.
+	HandleServiceLendBlobProcedure = "/lyell.childprocess.v1alpha1.HandleService/LendBlob"
+	// HandleServiceWorkDirProcedure is the fully-qualified name of the HandleService's WorkDir RPC.
+	HandleServiceWorkDirProcedure = "/lyell.childprocess.v1alpha1.HandleService/WorkDir"
+	// HandleServiceAdoptFileProcedure is the fully-qualified name of the HandleService's AdoptFile RPC.
+	HandleServiceAdoptFileProcedure = "/lyell.childprocess.v1alpha1.HandleService/AdoptFile"
 )
 
 // HandleServiceClient is a client for the lyell.childprocess.v1alpha1.HandleService service.
@@ -101,6 +107,12 @@ type HandleServiceClient interface {
 	RetryJob(context.Context, *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error)
 	// WaitJob は, ジョブが完了するか実行不可になるまで待つ.
 	WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error)
+	// LendBlob は, 読み取った revision の blob を読み取り専用のパスで貸し出す.
+	LendBlob(context.Context, *connect.Request[v1alpha1.LendBlobRequest]) (*connect.Response[v1alpha1.LendBlobResponse], error)
+	// WorkDir は, 出力の書き込みに使えるディレクトリを貸し出す.
+	WorkDir(context.Context, *connect.Request[v1alpha1.WorkDirRequest]) (*connect.Response[v1alpha1.WorkDirResponse], error)
+	// AdoptFile は, 作業ディレクトリのファイルを blob として取り込む.
+	AdoptFile(context.Context, *connect.Request[v1alpha1.AdoptFileRequest]) (*connect.Response[v1alpha1.AdoptFileResponse], error)
 }
 
 // NewHandleServiceClient constructs a client for the lyell.childprocess.v1alpha1.HandleService
@@ -204,6 +216,24 @@ func NewHandleServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(handleServiceMethods.ByName("WaitJob")),
 			connect.WithClientOptions(opts...),
 		),
+		lendBlob: connect.NewClient[v1alpha1.LendBlobRequest, v1alpha1.LendBlobResponse](
+			httpClient,
+			baseURL+HandleServiceLendBlobProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("LendBlob")),
+			connect.WithClientOptions(opts...),
+		),
+		workDir: connect.NewClient[v1alpha1.WorkDirRequest, v1alpha1.WorkDirResponse](
+			httpClient,
+			baseURL+HandleServiceWorkDirProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("WorkDir")),
+			connect.WithClientOptions(opts...),
+		),
+		adoptFile: connect.NewClient[v1alpha1.AdoptFileRequest, v1alpha1.AdoptFileResponse](
+			httpClient,
+			baseURL+HandleServiceAdoptFileProcedure,
+			connect.WithSchema(handleServiceMethods.ByName("AdoptFile")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -224,6 +254,9 @@ type handleServiceClient struct {
 	cancelJob    *connect.Client[v1alpha1.CancelJobRequest, v1alpha1.CancelJobResponse]
 	retryJob     *connect.Client[v1alpha1.RetryJobRequest, v1alpha1.RetryJobResponse]
 	waitJob      *connect.Client[v1alpha1.WaitJobRequest, v1alpha1.WaitJobResponse]
+	lendBlob     *connect.Client[v1alpha1.LendBlobRequest, v1alpha1.LendBlobResponse]
+	workDir      *connect.Client[v1alpha1.WorkDirRequest, v1alpha1.WorkDirResponse]
+	adoptFile    *connect.Client[v1alpha1.AdoptFileRequest, v1alpha1.AdoptFileResponse]
 }
 
 // Read calls lyell.childprocess.v1alpha1.HandleService.Read.
@@ -301,6 +334,21 @@ func (c *handleServiceClient) WaitJob(ctx context.Context, req *connect.Request[
 	return c.waitJob.CallUnary(ctx, req)
 }
 
+// LendBlob calls lyell.childprocess.v1alpha1.HandleService.LendBlob.
+func (c *handleServiceClient) LendBlob(ctx context.Context, req *connect.Request[v1alpha1.LendBlobRequest]) (*connect.Response[v1alpha1.LendBlobResponse], error) {
+	return c.lendBlob.CallUnary(ctx, req)
+}
+
+// WorkDir calls lyell.childprocess.v1alpha1.HandleService.WorkDir.
+func (c *handleServiceClient) WorkDir(ctx context.Context, req *connect.Request[v1alpha1.WorkDirRequest]) (*connect.Response[v1alpha1.WorkDirResponse], error) {
+	return c.workDir.CallUnary(ctx, req)
+}
+
+// AdoptFile calls lyell.childprocess.v1alpha1.HandleService.AdoptFile.
+func (c *handleServiceClient) AdoptFile(ctx context.Context, req *connect.Request[v1alpha1.AdoptFileRequest]) (*connect.Response[v1alpha1.AdoptFileResponse], error) {
+	return c.adoptFile.CallUnary(ctx, req)
+}
+
 // HandleServiceHandler is an implementation of the lyell.childprocess.v1alpha1.HandleService
 // service.
 type HandleServiceHandler interface {
@@ -334,6 +382,12 @@ type HandleServiceHandler interface {
 	RetryJob(context.Context, *connect.Request[v1alpha1.RetryJobRequest]) (*connect.Response[v1alpha1.RetryJobResponse], error)
 	// WaitJob は, ジョブが完了するか実行不可になるまで待つ.
 	WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error)
+	// LendBlob は, 読み取った revision の blob を読み取り専用のパスで貸し出す.
+	LendBlob(context.Context, *connect.Request[v1alpha1.LendBlobRequest]) (*connect.Response[v1alpha1.LendBlobResponse], error)
+	// WorkDir は, 出力の書き込みに使えるディレクトリを貸し出す.
+	WorkDir(context.Context, *connect.Request[v1alpha1.WorkDirRequest]) (*connect.Response[v1alpha1.WorkDirResponse], error)
+	// AdoptFile は, 作業ディレクトリのファイルを blob として取り込む.
+	AdoptFile(context.Context, *connect.Request[v1alpha1.AdoptFileRequest]) (*connect.Response[v1alpha1.AdoptFileResponse], error)
 }
 
 // NewHandleServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -433,6 +487,24 @@ func NewHandleServiceHandler(svc HandleServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(handleServiceMethods.ByName("WaitJob")),
 		connect.WithHandlerOptions(opts...),
 	)
+	handleServiceLendBlobHandler := connect.NewUnaryHandler(
+		HandleServiceLendBlobProcedure,
+		svc.LendBlob,
+		connect.WithSchema(handleServiceMethods.ByName("LendBlob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceWorkDirHandler := connect.NewUnaryHandler(
+		HandleServiceWorkDirProcedure,
+		svc.WorkDir,
+		connect.WithSchema(handleServiceMethods.ByName("WorkDir")),
+		connect.WithHandlerOptions(opts...),
+	)
+	handleServiceAdoptFileHandler := connect.NewUnaryHandler(
+		HandleServiceAdoptFileProcedure,
+		svc.AdoptFile,
+		connect.WithSchema(handleServiceMethods.ByName("AdoptFile")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/lyell.childprocess.v1alpha1.HandleService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case HandleServiceReadProcedure:
@@ -465,6 +537,12 @@ func NewHandleServiceHandler(svc HandleServiceHandler, opts ...connect.HandlerOp
 			handleServiceRetryJobHandler.ServeHTTP(w, r)
 		case HandleServiceWaitJobProcedure:
 			handleServiceWaitJobHandler.ServeHTTP(w, r)
+		case HandleServiceLendBlobProcedure:
+			handleServiceLendBlobHandler.ServeHTTP(w, r)
+		case HandleServiceWorkDirProcedure:
+			handleServiceWorkDirHandler.ServeHTTP(w, r)
+		case HandleServiceAdoptFileProcedure:
+			handleServiceAdoptFileHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -532,4 +610,16 @@ func (UnimplementedHandleServiceHandler) RetryJob(context.Context, *connect.Requ
 
 func (UnimplementedHandleServiceHandler) WaitJob(context.Context, *connect.Request[v1alpha1.WaitJobRequest]) (*connect.Response[v1alpha1.WaitJobResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.WaitJob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) LendBlob(context.Context, *connect.Request[v1alpha1.LendBlobRequest]) (*connect.Response[v1alpha1.LendBlobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.LendBlob is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) WorkDir(context.Context, *connect.Request[v1alpha1.WorkDirRequest]) (*connect.Response[v1alpha1.WorkDirResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.WorkDir is not implemented"))
+}
+
+func (UnimplementedHandleServiceHandler) AdoptFile(context.Context, *connect.Request[v1alpha1.AdoptFileRequest]) (*connect.Response[v1alpha1.AdoptFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.HandleService.AdoptFile is not implemented"))
 }

@@ -16,7 +16,6 @@ import (
 
 // handle は, 接続越しの extension.OpenHandle. 対象範囲と貸し出しの終わりは, Lyell が確かめる.
 type handle struct {
-	unsupported
 	client childprocessv1alpha1connect.HandleServiceClient
 	ctx    context.Context
 	call   string
@@ -150,17 +149,4 @@ func (h handle) WriteBlob(ctx context.Context, data io.Reader) (string, int64, e
 
 func recordFromProto(r *childprocessv1alpha1.Record) extension.Record {
 	return extension.Record{Key: r.GetKey(), RevisionID: r.GetRevisionId(), MarkTime: r.GetMarkTime().AsTime()}
-}
-
-// unsupported は, 子プロセスではまだ使えないハンドルの操作.
-type unsupported struct{}
-
-func (unsupported) LendBlob(context.Context, string) (extension.LentFile, error) {
-	return extension.LentFile{}, errors.ErrUnsupported
-}
-
-func (unsupported) WorkDir() (string, error) { return "", errors.ErrUnsupported }
-
-func (unsupported) AdoptFile(context.Context, string) (string, int64, error) {
-	return "", 0, errors.ErrUnsupported
 }

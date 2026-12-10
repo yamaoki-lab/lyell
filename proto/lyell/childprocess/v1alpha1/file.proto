@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// LendBlobRequest は, 読み取った revision の blob をファイルで借りるリクエスト.
+message LendBlobRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // revision_id は, ファイルで借りる blob の revision.
+  string revision_id = 2;
+}
+
+// LendBlobResponse は, 貸し出した blob の場所.
+message LendBlobResponse {
+  // path は, 呼び出しが終わるまで読めるファイルの絶対パス.
+  string path = 1;
+}
+
+// WorkDirRequest は, 作業ディレクトリを借りるリクエスト.
+message WorkDirRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+}
+
+// WorkDirResponse は, 作業ディレクトリの場所.
+message WorkDirResponse {
+  // path は, この呼び出しの作業ディレクトリの絶対パス.
+  string path = 1;
+}
+
+// AdoptFileRequest は, 作業ディレクトリの出力を取り込むリクエスト.
+message AdoptFileRequest {
+  // call_id は, 進行中の呼び出しの ID.
+  string call_id = 1;
+  // name は, 作業ディレクトリからの相対パス.
+  string name = 2;
+}
+
+// AdoptFileResponse は, 取り込んだ blob.
+message AdoptFileResponse {
+  // sha256 は, blob の SHA-256 の 16 進表記.
+  string sha256 = 1;
+  // size は, blob のバイト数.
+  int64 size = 2;
+}

@@ -93,12 +93,18 @@ func (jobExtension) RunJob(ctx context.Context, req extension.JobRequest) error 
 	return nil
 }
 
-func TestChildJobs(t *testing.T) {
+func buildTestChild(t *testing.T) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "child")
 	cmd := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", path, ".")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("子プロセスをビルド: %v\n%s", err, output)
 	}
+	return path
+}
+
+func TestChildJobs(t *testing.T) {
+	path := buildTestChild(t)
 
 	t.Run("controls", func(t *testing.T) {
 		f := start(t, server.ChildExtension{Path: path, Args: []string{"serve", name, "jobs"}})

@@ -6,6 +6,7 @@ import "lyell/api/v1alpha1/item.proto";
 import "lyell/api/v1alpha1/item_service.proto";
 import "lyell/api/v1alpha1/link.proto";
 import "lyell/childprocess/v1alpha1/extension_service.proto";
+import "lyell/childprocess/v1alpha1/file.proto";
 import "lyell/childprocess/v1alpha1/job.proto";
 
 option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
@@ -44,6 +45,12 @@ service HandleService {
   rpc RetryJob(RetryJobRequest) returns (RetryJobResponse);
   // WaitJob は, ジョブが完了するか実行不可になるまで待つ.
   rpc WaitJob(WaitJobRequest) returns (WaitJobResponse);
+  // LendBlob は, 読み取った revision の blob を読み取り専用のパスで貸し出す.
+  rpc LendBlob(LendBlobRequest) returns (LendBlobResponse);
+  // WorkDir は, 出力の書き込みに使えるディレクトリを貸し出す.
+  rpc WorkDir(WorkDirRequest) returns (WorkDirResponse);
+  // AdoptFile は, 作業ディレクトリのファイルを blob として取り込む.
+  rpc AdoptFile(AdoptFileRequest) returns (AdoptFileResponse);
 }
 
 // ReadRequest は, Read のリクエスト.
