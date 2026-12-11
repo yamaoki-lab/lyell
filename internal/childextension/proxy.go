@@ -40,16 +40,23 @@ type Config struct {
 	StartTimeout time.Duration
 	// 子プロセスが PingInterval の間何も送らなければ ping を送り, PingTimeout 以内に応答が無ければ止める.
 	PingInterval, PingTimeout time.Duration
-	Logger                    *slog.Logger
+	// IdleTimeout は, 使われない子プロセスを止めるまでの時間.
+	IdleTimeout time.Duration
+	// RestartDelay は, 2 回続けて失敗した後, 次に起動するまでの時間. 失敗するたびに倍にし, 上限は無い.
+	RestartDelay time.Duration
+	Logger       *slog.Logger
 }
 
 // Proxy は, 子プロセスで動く拡張機能. 子プロセスは, 最初に必要になった時に起動する.
 type Proxy struct {
 	cfg Config
-	// turn は, 子プロセスの起動を 1 つずつにし, current と closed を守る. 待つ間に context の終了に気付けるよう, channel にする.
+	// turn は, 子プロセスの起動を 1 つずつにし, current, closed, retryAt を守る. 待つ間に context の終了に気付けるよう, channel にする.
 	turn    chan struct{}
 	current *child
 	closed  bool
+	retryAt time.Time // 次に起動してよい時刻
+
+	failures atomic.Int32 // 続けて失敗した回数
 }
 
 // child は, Handshake の済んだ子プロセス.
@@ -58,6 +65,10 @@ type child struct {
 	client  childprocessv1alpha1connect.ExtensionServiceClient
 	handles *handles
 	broken  atomic.Bool // 接続が切れた
+
+	mu        sync.Mutex
+	active    int       // 進行中の呼び出しと, 開いたままのストリームの数
+	idleSince time.Time // active が最後に 0 になった時刻
 }
 
 // New は, 子プロセスを起動せずに Proxy を返す.
@@ -72,28 +83,6 @@ func (p *Proxy) Close() error {
 		p.current.process.Stop()
 	}
 	return nil
-}
-
-// acquire は, 動いている子プロセスを返す. 無ければ起動する.
-func (p *Proxy) acquire(ctx context.Context) (*child, error) {
-	select {
-	case p.turn <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-p.turn }()
-	if p.closed {
-		return nil, p.notResponding(ctx, errors.New("プロキシは閉じられています"))
-	}
-	if p.current != nil && !p.current.broken.Load() {
-		return p.current, nil
-	}
-	started, err := p.start(ctx)
-	if err != nil {
-		return nil, p.notResponding(ctx, err)
-	}
-	p.current = started
-	return started, nil
 }
 
 func (p *Proxy) start(ctx context.Context) (*child, error) {
@@ -161,26 +150,25 @@ func (c *watchedConn) Close() error {
 
 // Validate は, extension.Extension を実装する.
 func (p *Proxy) Validate(ctx context.Context, req extension.ValidateRequest) error {
-	c, err := p.acquire(ctx)
+	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
 		return err
 	}
-	id, end := c.handles.lend(req.Handle)
 	defer end()
 	resp, err := c.client.Validate(ctx, connect.NewRequest(&childprocessv1alpha1.ValidateRequest{CallId: id, Revision: req.Revision}))
 	if err != nil {
 		return p.notResponding(ctx, err)
 	}
+	p.failures.Store(0)
 	return childcontract.DecodeFailure(resp.Msg.GetFailure())
 }
 
 // ReviewRecords は, extension.Extension を実装する.
 func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
-	c, err := p.acquire(ctx)
+	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
 		return err
 	}
-	id, end := c.handles.lend(req.Handle)
 	defer end()
 	records := make([]*childprocessv1alpha1.Record, len(req.Records))
 	for i, r := range req.Records {
@@ -190,16 +178,16 @@ func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) 
 	if err != nil {
 		return p.notResponding(ctx, err)
 	}
+	p.failures.Store(0)
 	return childcontract.DecodeFailure(resp.Msg.GetFailure())
 }
 
 // Open は, extension.Extension を実装する.
 func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
-	c, err := p.acquire(ctx)
+	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
 		return extension.OpenResult{}, err
 	}
-	id, end := c.handles.lend(req.Handle)
 	streamCtx, cancel := context.WithCancel(ctx)
 	s := &openStream{finish: sync.OnceFunc(func() { cancel(); end() })}
 	stream, err := c.client.Open(streamCtx, connect.NewRequest(&childprocessv1alpha1.OpenRequest{
@@ -215,6 +203,7 @@ func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.
 		s.finish()
 		return extension.OpenResult{}, p.notResponding(ctx, errors.Join(errors.New("応答がありません"), err))
 	}
+	p.failures.Store(0)
 	header := stream.Msg().GetHeader()
 	if header == nil {
 		defer s.finish()

@@ -14,9 +14,12 @@ const (
 	childStartTimeout = 10 * time.Second
 	childPingInterval = 15 * time.Second
 	childPingTimeout  = 15 * time.Second
+	childIdleTimeout  = time.Minute
+	// 2 回目の失敗から 1, 2, 4 秒と待つ.
+	childRestartDelay = time.Second
 )
 
-// ChildExtension は, 子プロセスで実行する拡張機能. 最初に必要になった時に起動する. Go で書く子プロセスは, パッケージ extension/child を使う.
+// ChildExtension は, 子プロセスで実行する拡張機能. 必要になった時に起動し, しばらく使われなければ止める. 失敗が続くと, 次に起動するまでの時間を延ばし, その間はすぐに UNAVAILABLE を返す. Go で書く子プロセスは, パッケージ extension/child を使う.
 type ChildExtension struct {
 	Name string
 	// Path は, 実行ファイルのパス. PATH からは探さない.
@@ -48,6 +51,7 @@ func childExtensions(declared []ChildExtension, log *slog.Logger) ([]*childexten
 	for _, d := range declared {
 		proxy := childextension.New(childextension.Config{
 			Name: d.Name, Logger: log, StartTimeout: childStartTimeout, PingInterval: childPingInterval, PingTimeout: childPingTimeout,
+			IdleTimeout: childIdleTimeout, RestartDelay: childRestartDelay,
 			Start: func(output func(string)) (childextension.Process, error) {
 				if d.Start != nil {
 					return d.Start(output)
