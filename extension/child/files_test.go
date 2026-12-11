@@ -17,10 +17,17 @@ import (
 
 	"github.com/yamaoki-lab/lyell/extension"
 	pb "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/internal/childextension"
 	"github.com/yamaoki-lab/lyell/server"
 )
 
 func useFiles(ctx context.Context, h extension.OpenHandle, id string) (extension.OpenResult, error) {
+	if id == "closed" {
+		if _, err := h.WorkDir(); !errors.Is(err, extension.ErrHandleClosed) {
+			return extension.OpenResult{}, fmt.Errorf("WorkDir: %v", err)
+		}
+		return text("closed")
+	}
 	if _, err := h.LendBlob(ctx, id); !errors.Is(err, extension.ErrOutOfScope) {
 		return extension.OpenResult{}, fmt.Errorf("未読の blob の貸し出し: %v", err)
 	}
@@ -46,14 +53,26 @@ func useFiles(ctx context.Context, h extension.OpenHandle, id string) (extension
 	if again, err := h.WorkDir(); err != nil || again != dir {
 		return extension.OpenResult{}, fmt.Errorf("同じ作業ディレクトリが使えない: %q, %v", again, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "out"), append(data, '!'), 0o600); err != nil {
+	if err := os.Symlink(file.Path, filepath.Join(dir, "outside")); err != nil {
 		return extension.OpenResult{}, err
 	}
-	sum, size, err := h.AdoptFile(ctx, "out")
+	if _, _, err := h.AdoptFile(ctx, "outside"); err == nil {
+		return extension.OpenResult{}, errors.New("外を指すリンクを取り込めた")
+	}
+	if _, _, err := h.AdoptFile(ctx, "../x"); err == nil {
+		return extension.OpenResult{}, errors.New("作業ディレクトリの外を取り込めた")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		return extension.OpenResult{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "out"), append(data, '!'), 0o600); err != nil {
+		return extension.OpenResult{}, err
+	}
+	sum, size, err := h.AdoptFile(ctx, "sub/out")
 	if err != nil || size != int64(len(data)+1) {
 		return extension.OpenResult{}, fmt.Errorf("AdoptFile: %q, %d, %v", sum, size, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "out")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, "sub", "out")); !errors.Is(err, os.ErrNotExist) {
 		return extension.OpenResult{}, fmt.Errorf("取り込んだファイルが残っている: %v", err)
 	}
 	return text(strings.Join([]string{sum, file.Path, dir}, "\n"))
@@ -92,4 +111,17 @@ func TestChildFiles(t *testing.T) {
 			return errors.Is(err, os.ErrNotExist)
 		})
 	}
+}
+
+type closedLease struct{ extension.OpenHandle }
+
+func (closedLease) WorkDir() (string, error) { return "", extension.ErrHandleClosed }
+
+func TestClosedWorkDir(t *testing.T) {
+	proxy, _ := newProxy(t, childextension.Config{}, os.Args[0], name)
+	result, err := proxy.Open(t.Context(), extension.OpenRequest{Revision: revision("files closed"), Handle: closedLease{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Stream.Close() }()
 }
