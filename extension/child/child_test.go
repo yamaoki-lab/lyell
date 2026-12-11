@@ -116,6 +116,8 @@ func (testExtension) Open(ctx context.Context, req extension.OpenRequest) (exten
 		return text(strings.Repeat("0123456789", 20_000))
 	case "endless":
 		return extension.OpenResult{Stream: &endless{first: strings.NewReader("first"), closed: make(chan struct{}), file: arg}}, nil
+	case "files":
+		return useFiles(ctx, req.Handle, arg)
 	case "output":
 		return output(ctx, req)
 	case "errors":
