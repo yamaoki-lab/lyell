@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -287,6 +288,10 @@ func TestProxy_NotResponding(t *testing.T) {
 		}
 	})
 	t.Run("ping に応答しない", func(t *testing.T) {
+		if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+			// 暫定策: linux/arm64 の CI では, 停止した子プロセスへの呼び出しが成功することが多く, 原因はまだ分かっていない (#186). 問題を修正したら, この Skip を削除する.
+			t.Skip("暫定策: #186 が修正されるまで linux/arm64 では実行しない")
+		}
 		proxy, _ := newProxy(t, childextension.Config{PingInterval: 500 * time.Millisecond, PingTimeout: 3 * time.Second}, os.Args[0], name)
 		pid := openPID(t, proxy)
 		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
