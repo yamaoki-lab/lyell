@@ -63,6 +63,7 @@ type Proxy struct {
 type child struct {
 	process Process
 	client  childprocessv1alpha1connect.ExtensionServiceClient
+	worker  childprocessv1alpha1connect.WorkerServiceClient
 	handles *handles
 	broken  atomic.Bool // 接続が切れた
 
@@ -100,7 +101,9 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 			go process.Stop()
 		}
 	}}
-	c.client = childprocessv1alpha1connect.NewExtensionServiceClient(childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout), childcontract.BaseURL)
+	client := childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout)
+	c.client = childprocessv1alpha1connect.NewExtensionServiceClient(client, childcontract.BaseURL)
+	c.worker = childprocessv1alpha1connect.NewWorkerServiceClient(client, childcontract.BaseURL)
 	mux := http.NewServeMux()
 	mux.Handle(childprocessv1alpha1connect.NewHandleServiceHandler(c.handles))
 	go childproc.ServeHTTP(serve, mux)
@@ -116,6 +119,7 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 		process.Stop()
 		return nil, fmt.Errorf("子プロセスとの最初のやり取りに失敗しました: %w", err)
 	}
+	c.handles.worker.Store(resp.Msg.GetSupportsJobs())
 	return c, nil
 }
 
@@ -152,7 +156,7 @@ func (c *watchedConn) Close() error {
 func (p *Proxy) Validate(ctx context.Context, req extension.ValidateRequest) error {
 	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
-		return err
+		return p.notResponding(ctx, err)
 	}
 	defer end()
 	resp, err := c.client.Validate(ctx, connect.NewRequest(&childprocessv1alpha1.ValidateRequest{CallId: id, Revision: req.Revision}))
@@ -167,7 +171,7 @@ func (p *Proxy) Validate(ctx context.Context, req extension.ValidateRequest) err
 func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
 	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
-		return err
+		return p.notResponding(ctx, err)
 	}
 	defer end()
 	records := make([]*childprocessv1alpha1.Record, len(req.Records))
@@ -186,7 +190,7 @@ func (p *Proxy) ReviewRecords(ctx context.Context, req extension.ReviewRequest) 
 func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
 	c, id, end, err := p.begin(ctx, req.Handle)
 	if err != nil {
-		return extension.OpenResult{}, err
+		return extension.OpenResult{}, p.notResponding(ctx, err)
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	s := &openStream{finish: sync.OnceFunc(func() { cancel(); end() })}

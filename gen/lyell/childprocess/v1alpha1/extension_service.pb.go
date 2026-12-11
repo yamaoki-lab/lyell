@@ -137,7 +137,9 @@ type HandshakeResponse struct {
 	// contract は, 子プロセスが使う契約の番号.
 	Contract int32 `protobuf:"varint,1,opt,name=contract,proto3" json:"contract,omitempty"`
 	// extension は, 子プロセスが実装する拡張機能の名前.
-	Extension     string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	// supports_jobs は, 子プロセスが WorkerService を提供すること.
+	SupportsJobs  bool `protobuf:"varint,3,opt,name=supports_jobs,json=supportsJobs,proto3" json:"supports_jobs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -184,6 +186,13 @@ func (x *HandshakeResponse) GetExtension() string {
 		return x.Extension
 	}
 	return ""
+}
+
+func (x *HandshakeResponse) GetSupportsJobs() bool {
+	if x != nil {
+		return x.SupportsJobs
+	}
+	return false
 }
 
 // Failure は, 拡張機能が返したエラー.
@@ -773,10 +782,11 @@ const file_lyell_childprocess_v1alpha1_extension_service_proto_rawDesc = "" +
 	"3lyell/childprocess/v1alpha1/extension_service.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/item.proto\"L\n" +
 	"\x10HandshakeRequest\x12\x1a\n" +
 	"\bcontract\x18\x01 \x01(\x05R\bcontract\x12\x1c\n" +
-	"\textension\x18\x02 \x01(\tR\textension\"M\n" +
+	"\textension\x18\x02 \x01(\tR\textension\"r\n" +
 	"\x11HandshakeResponse\x12\x1a\n" +
 	"\bcontract\x18\x01 \x01(\x05R\bcontract\x12\x1c\n" +
-	"\textension\x18\x02 \x01(\tR\textension\"\x82\x01\n" +
+	"\textension\x18\x02 \x01(\tR\textension\x12#\n" +
+	"\rsupports_jobs\x18\x03 \x01(\bR\fsupportsJobs\"\x82\x01\n" +
 	"\aFailure\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12]\n" +
 	"\x12unavailable_reason\x18\x02 \x01(\x0e2..lyell.childprocess.v1alpha1.UnavailableReasonR\x11unavailableReason\"d\n" +

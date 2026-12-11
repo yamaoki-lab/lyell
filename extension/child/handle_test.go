@@ -75,7 +75,7 @@ func handleErrors(ctx context.Context, h extension.OpenHandle, item string) (ext
 	_, create := h.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{})
 	_, job := h.SubmitJob(ctx, extension.JobSpec{})
 	return text(fmt.Sprint(errors.Is(scope, extension.ErrOutOfScope), errors.Is(record, extension.ErrNoRecord), errors.Is(write, errRead),
-		connect.CodeOf(create), errors.Is(job, errors.ErrUnsupported)))
+		connect.CodeOf(create), errors.Is(job, extension.ErrNoWorker)))
 }
 
 func TestHandle_Errors(t *testing.T) {

@@ -34,6 +34,8 @@ message HandshakeResponse {
   int32 contract = 1;
   // extension は, 子プロセスが実装する拡張機能の名前.
   string extension = 2;
+  // supports_jobs は, 子プロセスが WorkerService を提供すること.
+  bool supports_jobs = 3;
 }
 
 // Failure は, 拡張機能が返したエラー.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -18,8 +19,9 @@ import (
 
 // handles は, 子プロセスに, 進行中の呼び出しのハンドルの操作を提供する. 対象範囲は, 貸し出されたハンドルが確かめる.
 type handles struct {
-	mu    sync.Mutex
-	calls map[string]any // 呼び出しの ID ごとの, extension.Handle か extension.RecordHandle
+	worker atomic.Bool
+	mu     sync.Mutex
+	calls  map[string]any // 呼び出しの ID ごとの, extension.Handle か extension.RecordHandle
 }
 
 // lend は, 呼び出しの ID を割り当てて, ハンドルを使えるようにする.
