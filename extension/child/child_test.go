@@ -54,6 +54,8 @@ var kept extension.Handle
 
 func (testExtension) Validate(ctx context.Context, req extension.ValidateRequest) error {
 	switch string(req.Revision.GetContent().GetExtensionData()) {
+	case "environment-unmet":
+		return &extension.UnavailableError{Reason: extension.EnvironmentUnmet, Message: "ツールがありません"}
 	case "reject":
 		return errors.New("このデータは使えません")
 	case "keep":
@@ -101,6 +103,8 @@ func (e *endless) Close() error {
 func (testExtension) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
 	mode, arg, _ := strings.Cut(string(req.Revision.GetContent().GetExtensionData()), " ")
 	switch mode {
+	case "env":
+		return text(strings.Join(os.Environ(), "\n"))
 	case "pid":
 		return text(strconv.Itoa(os.Getpid()))
 	case "crash":

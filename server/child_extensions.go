@@ -49,22 +49,26 @@ func childExtensions(declared []ChildExtension, log *slog.Logger) ([]*childexten
 	var proxies []*childextension.Proxy
 	var registrations []extension.Registration
 	for _, d := range declared {
-		proxy := childextension.New(childextension.Config{
-			Name: d.Name, Logger: log, StartTimeout: childStartTimeout, PingInterval: childPingInterval, PingTimeout: childPingTimeout,
-			IdleTimeout: childIdleTimeout, RestartDelay: childRestartDelay,
-			Start: func(output func(string)) (childextension.Process, error) {
-				if d.Start != nil {
-					return d.Start(output)
-				}
-				p, err := childproc.Start(childproc.Command{Path: d.Path, Args: d.Args, Env: d.Env, Output: output})
-				if err != nil {
-					return nil, err
-				}
-				return ownedProcess{p}, nil
-			},
-		})
+		proxy := childextension.New(childConfig(d, log))
 		proxies = append(proxies, proxy)
 		registrations = append(registrations, extension.Registration{Name: d.Name, Extension: proxy})
 	}
 	return proxies, registrations
+}
+
+func childConfig(d ChildExtension, log *slog.Logger) childextension.Config {
+	return childextension.Config{
+		Name: d.Name, Logger: log, StartTimeout: childStartTimeout, PingInterval: childPingInterval, PingTimeout: childPingTimeout,
+		IdleTimeout: childIdleTimeout, RestartDelay: childRestartDelay,
+		Start: func(output func(string)) (childextension.Process, error) {
+			if d.Start != nil {
+				return d.Start(output)
+			}
+			p, err := childproc.Start(childproc.Command{Path: d.Path, Args: d.Args, Env: d.Env, Output: output})
+			if err != nil {
+				return nil, err
+			}
+			return ownedProcess{p}, nil
+		},
+	}
 }
