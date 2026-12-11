@@ -185,6 +185,8 @@ func (s *itemService) openExtension(ctx context.Context, name string, rev itemst
 			return extension.OpenResult{}, failedPrecondition("EXTENSION_ENVIRONMENT_UNMET", name, unavailable)
 		case extension.InputMissing:
 			return extension.OpenResult{}, failedPrecondition("EXTENSION_INPUT_MISSING", name, unavailable)
+		case extension.NotResponding:
+			return extension.OpenResult{}, connect.NewError(connect.CodeUnavailable, unavailable)
 		}
 	}
 	if err != nil {
