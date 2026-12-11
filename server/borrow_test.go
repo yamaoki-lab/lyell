@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -167,6 +168,33 @@ func TestBorrow_MissingRevision(t *testing.T) {
 		if _, err := s.reader.Borrow(t.Context(), id); !errors.Is(err, extension.ErrNotOnMachine) {
 			t.Errorf("%s revision の Borrow() error = %v, want ErrNotOnMachine", name, err)
 		}
+	}
+	if len(s.loans.open) != 0 {
+		t.Errorf("残っている貸し出し = %d, want 0", len(s.loans.open))
+	}
+}
+
+// GC の候補は, 行が残っていても貸し出さない.
+func TestBorrow_UnprotectedRevision(t *testing.T) {
+	s := startBorrowServer(t)
+	first := createItem(t, s.Server, s.client, "first").GetRevision()
+	head := commit(t, s.client, &apiv1alpha1.CommitRevisionRequest{
+		ItemId: first.GetItemId(), ExpectedHead: first.GetId(), Content: &apiv1alpha1.RevisionContent{Name: "head"},
+	})
+	s.borrow(t, head).Return()
+
+	// head を戻し, どこからも保持されない revision を作る.
+	db, err := sql.Open("sqlite", s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	old, item := uuid.MustParse(first.GetId()), uuid.MustParse(first.GetItemId())
+	if _, err := db.Exec("UPDATE items SET head = ? WHERE id = ?", old[:], item[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.reader.Borrow(t.Context(), head.GetId()); !errors.Is(err, extension.ErrNotOnMachine) {
+		t.Errorf("保護されていない revision の Borrow() error = %v, want ErrNotOnMachine", err)
 	}
 	if len(s.loans.open) != 0 {
 		t.Errorf("残っている貸し出し = %d, want 0", len(s.loans.open))
