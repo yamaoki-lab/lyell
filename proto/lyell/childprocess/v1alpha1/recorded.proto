@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+import "lyell/api/v1alpha1/item.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// RecordedReaderService は, Lyell が記録を購読する接続先の拡張機能に提供するリーダ. 購読を許可していない接続からは使えない.
+service RecordedReaderService {
+  // Progress は, 接続先の拡張機能の処理済み番号と最新の番号を返す.
+  rpc Progress(ProgressRequest) returns (ProgressResponse);
+  // ReadAfter は, 指定した番号より後の revision の 1 ページを待って返す.
+  rpc ReadAfter(ReadAfterRequest) returns (ReadAfterResponse);
+  // ReportProcessed は, 接続先の拡張機能が処理した番号を保存する.
+  rpc ReportProcessed(ReportProcessedRequest) returns (ReportProcessedResponse);
+}
+
+// ProgressRequest は, 購読の進行状況のリクエスト.
+message ProgressRequest {}
+
+// ProgressResponse は, 購読の進行状況.
+message ProgressResponse {
+  // processed は, 処理済みの番号.
+  int64 processed = 1;
+  // latest は, このマシンで最後に記録した番号.
+  int64 latest = 2;
+}
+
+// ReadAfterRequest は, 記録された revision を待つリクエスト.
+message ReadAfterRequest {
+  // number は, これより後の番号を読むための値.
+  int64 number = 1;
+}
+
+// ReadAfterResponse は, 記録された revision の 1 ページ.
+message ReadAfterResponse {
+  // revisions は, 記録された revision の番号順の一覧.
+  repeated RecordedRevision revisions = 1;
+}
+
+// RecordedRevision は, このマシンに記録された revision.
+message RecordedRevision {
+  // number は, 記録順の番号.
+  int64 number = 1;
+  // item_id は, item の ID.
+  string item_id = 2;
+  // revision_id は, revision の ID.
+  string revision_id = 3;
+  // item_kind は, item の種類.
+  lyell.api.v1alpha1.ItemKind item_kind = 4;
+  // extension は, 拡張機能の item の場合にその名前.
+  string extension = 5;
+  // made_by は, item を出力として作った拡張機能の名前.
+  string made_by = 6;
+}
+
+// ReportProcessedRequest は, 処理が完了した番号の報告.
+message ReportProcessedRequest {
+  // number は, この番号まで処理したことを表す.
+  int64 number = 1;
+}
+
+// ReportProcessedResponse は, 処理済み番号の保存が完了したことを表す.
+message ReportProcessedResponse {}

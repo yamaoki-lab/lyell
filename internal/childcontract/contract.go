@@ -28,6 +28,7 @@ var reasons = map[string]error{
 	"NOT_ON_MACHINE": extension.ErrNotOnMachine,
 	"NO_BLOB":        extension.ErrNoBlob,
 	"HANDLE_CLOSED":  extension.ErrHandleClosed,
+	"READER_CLOSED":  extension.ErrReaderClosed,
 	"NO_RECORD":      extension.ErrNoRecord,
 	"NO_WORKER":      extension.ErrNoWorker,
 	"NO_JOB":         extension.ErrNoJob,

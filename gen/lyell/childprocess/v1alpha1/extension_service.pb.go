@@ -82,9 +82,11 @@ type HandshakeRequest struct {
 	// contract は, Lyell が使う契約の番号. 互換性の無い変更をした時に増やす.
 	Contract int32 `protobuf:"varint,1,opt,name=contract,proto3" json:"contract,omitempty"`
 	// extension は, Lyell に登録された拡張機能の名前.
-	Extension     string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	// subscribe_recorded は, 記録された revision の購読を許可すること.
+	SubscribeRecorded bool `protobuf:"varint,3,opt,name=subscribe_recorded,json=subscribeRecorded,proto3" json:"subscribe_recorded,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *HandshakeRequest) Reset() {
@@ -131,6 +133,13 @@ func (x *HandshakeRequest) GetExtension() string {
 	return ""
 }
 
+func (x *HandshakeRequest) GetSubscribeRecorded() bool {
+	if x != nil {
+		return x.SubscribeRecorded
+	}
+	return false
+}
+
 // HandshakeResponse は, Handshake のレスポンス.
 type HandshakeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -139,9 +148,11 @@ type HandshakeResponse struct {
 	// extension は, 子プロセスが実装する拡張機能の名前.
 	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
 	// supports_jobs は, 子プロセスが WorkerService を提供すること.
-	SupportsJobs  bool `protobuf:"varint,3,opt,name=supports_jobs,json=supportsJobs,proto3" json:"supports_jobs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SupportsJobs bool `protobuf:"varint,3,opt,name=supports_jobs,json=supportsJobs,proto3" json:"supports_jobs,omitempty"`
+	// supports_recorded は, 子プロセスが記録された revision を購読すること.
+	SupportsRecorded bool `protobuf:"varint,4,opt,name=supports_recorded,json=supportsRecorded,proto3" json:"supports_recorded,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *HandshakeResponse) Reset() {
@@ -191,6 +202,13 @@ func (x *HandshakeResponse) GetExtension() string {
 func (x *HandshakeResponse) GetSupportsJobs() bool {
 	if x != nil {
 		return x.SupportsJobs
+	}
+	return false
+}
+
+func (x *HandshakeResponse) GetSupportsRecorded() bool {
+	if x != nil {
+		return x.SupportsRecorded
 	}
 	return false
 }
@@ -779,14 +797,16 @@ var File_lyell_childprocess_v1alpha1_extension_service_proto protoreflect.FileDe
 
 const file_lyell_childprocess_v1alpha1_extension_service_proto_rawDesc = "" +
 	"\n" +
-	"3lyell/childprocess/v1alpha1/extension_service.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/item.proto\"L\n" +
+	"3lyell/childprocess/v1alpha1/extension_service.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dlyell/api/v1alpha1/item.proto\"{\n" +
 	"\x10HandshakeRequest\x12\x1a\n" +
 	"\bcontract\x18\x01 \x01(\x05R\bcontract\x12\x1c\n" +
-	"\textension\x18\x02 \x01(\tR\textension\"r\n" +
+	"\textension\x18\x02 \x01(\tR\textension\x12-\n" +
+	"\x12subscribe_recorded\x18\x03 \x01(\bR\x11subscribeRecorded\"\x9f\x01\n" +
 	"\x11HandshakeResponse\x12\x1a\n" +
 	"\bcontract\x18\x01 \x01(\x05R\bcontract\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12#\n" +
-	"\rsupports_jobs\x18\x03 \x01(\bR\fsupportsJobs\"\x82\x01\n" +
+	"\rsupports_jobs\x18\x03 \x01(\bR\fsupportsJobs\x12+\n" +
+	"\x11supports_recorded\x18\x04 \x01(\bR\x10supportsRecorded\"\x82\x01\n" +
 	"\aFailure\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12]\n" +
 	"\x12unavailable_reason\x18\x02 \x01(\x0e2..lyell.childprocess.v1alpha1.UnavailableReasonR\x11unavailableReason\"d\n" +

@@ -86,6 +86,12 @@ func (r *recordedReader) Progress(ctx context.Context) (extension.Progress, erro
 	return extension.Progress{Processed: p.Processed, Latest: p.Latest}, r.signal.readerError(err)
 }
 
+// HasRecordedAfter は, 新しい記録を待たずに, 未処理の revision が残っているかを返す.
+func (r *recordedReader) HasRecordedAfter(ctx context.Context, number int64) (bool, error) {
+	recorded, err := r.items.RecordedAfter(ctx, number, 1)
+	return len(recorded) > 0, r.signal.readerError(err)
+}
+
 func (r *recordedReader) ReadAfter(ctx context.Context, number int64) ([]extension.Recorded, error) {
 	for {
 		wake := r.signal.wait()

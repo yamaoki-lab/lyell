@@ -34,8 +34,15 @@ const name = "test.child"
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "serve" {
 		var ext extension.Extension = testExtension{}
-		if len(os.Args) > 3 && os.Args[3] == "jobs" {
-			ext = jobExtension{}
+		if len(os.Args) > 3 {
+			switch os.Args[3] {
+			case "jobs":
+				ext = jobExtension{}
+			case "recorded-probe":
+				os.Exit(probeRecorded())
+			case "recorded", "recorded-crash":
+				ext = recordingExtension{crash: os.Args[3] == "recorded-crash"}
+			}
 		}
 		if err := child.Serve(os.Args[2], ext); err != nil {
 			fmt.Println(err)
