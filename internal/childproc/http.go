@@ -20,11 +20,22 @@ func protocols() *http.Protocols {
 }
 
 // NewClient は, conn だけを使う HTTP/2 のクライアントを返す. 相手が pingInterval の間何も送らなければ ping を送り, pingTimeout 以内に応答が無ければ接続を閉じる. 閉じた接続は作り直さない. pingInterval が 0 なら ping を送らない.
-func NewClient(conn net.Conn, pingInterval, pingTimeout time.Duration) *http.Client {
+// lostPing が指定されていれば, ping の時間切れを呼び出し元に知らせる.
+func NewClient(conn net.Conn, pingInterval, pingTimeout time.Duration, lostPing func()) *http.Client {
+	h2 := &http.HTTP2Config{StrictMaxConcurrentRequests: true, SendPingTimeout: pingInterval, PingTimeout: pingTimeout}
+	// Go 1.27 の HTTP/2 は, 接続を閉じるより先に進行中の呼び出しを中断する.
+	// 次の呼び出しがその接続を使わないように, 中断に先立つ通知で知らせる.
+	if lostPing != nil {
+		h2.CountError = func(kind string) {
+			if kind == "conn_close_lost_ping" {
+				lostPing()
+			}
+		}
+	}
 	var used atomic.Bool
 	return &http.Client{Transport: &http.Transport{
 		Protocols: protocols(),
-		HTTP2:     &http.HTTP2Config{StrictMaxConcurrentRequests: true, SendPingTimeout: pingInterval, PingTimeout: pingTimeout},
+		HTTP2:     h2,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			if used.Swap(true) {
 				return nil, errors.New("childproc: 子プロセスとの接続は閉じています")

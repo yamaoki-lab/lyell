@@ -70,7 +70,7 @@ func probeRecorded() int {
 	defer func() { _ = conns.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	client := childprocessv1alpha1connect.NewRecordedReaderServiceClient(childproc.NewClient(conns.Call, 0, 0), childcontract.BaseURL)
+	client := childprocessv1alpha1connect.NewRecordedReaderServiceClient(childproc.NewClient(conns.Call, 0, 0, nil), childcontract.BaseURL)
 	_, err = client.Progress(ctx, connect.NewRequest(&childpb.ProgressRequest{}))
 	fmt.Println("購読未設定の Progress", connect.CodeOf(err))
 	return 0
