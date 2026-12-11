@@ -26,6 +26,8 @@ message HandshakeRequest {
   int32 contract = 1;
   // extension は, Lyell に登録された拡張機能の名前.
   string extension = 2;
+  // subscribe_recorded は, 記録された revision の購読を許可すること.
+  bool subscribe_recorded = 3;
 }
 
 // HandshakeResponse は, Handshake のレスポンス.
@@ -36,6 +38,8 @@ message HandshakeResponse {
   string extension = 2;
   // supports_jobs は, 子プロセスが WorkerService を提供すること.
   bool supports_jobs = 3;
+  // supports_recorded は, 子プロセスが記録された revision を購読すること.
+  bool supports_recorded = 4;
 }
 
 // Failure は, 拡張機能が返したエラー.

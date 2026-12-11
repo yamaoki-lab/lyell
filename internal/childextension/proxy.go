@@ -45,6 +45,8 @@ type Config struct {
 	// RestartDelay は, 2 回続けて失敗した後, 次に起動するまでの時間. 失敗するたびに倍にし, 上限は無い.
 	RestartDelay time.Duration
 	Logger       *slog.Logger
+	// SubscribeRecorded は, revision の記録を待って子プロセスを起動するか.
+	SubscribeRecorded bool
 }
 
 // Proxy は, 子プロセスで動く拡張機能. 子プロセスは, 最初に必要になった時に起動する.
@@ -56,16 +58,19 @@ type Proxy struct {
 	closed  bool
 	retryAt time.Time // 次に起動してよい時刻
 
+	recorded *recordedSubscription
 	failures atomic.Int32 // 続けて失敗した回数
 }
 
 // child は, Handshake の済んだ子プロセス.
 type child struct {
-	process Process
-	client  childprocessv1alpha1connect.ExtensionServiceClient
-	worker  childprocessv1alpha1connect.WorkerServiceClient
-	handles *handles
-	broken  atomic.Bool // 接続が切れた
+	process          Process
+	client           childprocessv1alpha1connect.ExtensionServiceClient
+	worker           childprocessv1alpha1connect.WorkerServiceClient
+	handles          *handles
+	supportsRecorded bool
+	disconnected     chan struct{}
+	broken           atomic.Bool // 接続が切れた
 
 	mu        sync.Mutex
 	active    int       // 進行中の呼び出しと, 開いたままのストリームの数
@@ -77,6 +82,10 @@ func New(cfg Config) *Proxy { return &Proxy{cfg: cfg, turn: make(chan struct{}, 
 
 // Close は, 子プロセスを止め, 以後は起動しない.
 func (p *Proxy) Close() error {
+	if p.recorded != nil {
+		p.recorded.stop()
+		<-p.recorded.done
+	}
 	p.turn <- struct{}{}
 	defer func() { <-p.turn }()
 	p.closed = true
@@ -94,10 +103,11 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 		return nil, fmt.Errorf("子プロセスを起動できません: %w", err)
 	}
 	serve, call := process.Conns()
-	c := &child{process: process, handles: &handles{calls: make(map[string]any)}}
+	c := &child{process: process, disconnected: make(chan struct{}), handles: &handles{calls: make(map[string]any)}}
 	// 接続の切れた子プロセスは使えないので止め, 次の呼び出しで起動し直す.
 	watched := &watchedConn{Conn: call, closed: func() {
 		if !c.broken.Swap(true) {
+			close(c.disconnected)
 			go process.Stop()
 		}
 	}}
@@ -106,12 +116,15 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 	c.worker = childprocessv1alpha1connect.NewWorkerServiceClient(client, childcontract.BaseURL)
 	mux := http.NewServeMux()
 	mux.Handle(childprocessv1alpha1connect.NewHandleServiceHandler(c.handles))
+	if p.recorded != nil {
+		mux.Handle(childprocessv1alpha1connect.NewRecordedReaderServiceHandler(p.recorded))
+	}
 	go childproc.ServeHTTP(serve, mux)
 
 	// 起動を待つ他の呼び出しのため, この呼び出しがキャンセルされても続ける.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.StartTimeout)
 	defer cancel()
-	resp, err := c.client.Handshake(ctx, connect.NewRequest(&childprocessv1alpha1.HandshakeRequest{Contract: childcontract.Version, Extension: p.cfg.Name}))
+	resp, err := c.client.Handshake(ctx, connect.NewRequest(&childprocessv1alpha1.HandshakeRequest{Contract: childcontract.Version, Extension: p.cfg.Name, SubscribeRecorded: p.recorded != nil}))
 	if err == nil && (resp.Msg.GetContract() != childcontract.Version || resp.Msg.GetExtension() != p.cfg.Name) {
 		err = fmt.Errorf("契約の番号 %d と名前 %q が, %d と %q に一致しません", resp.Msg.GetContract(), resp.Msg.GetExtension(), childcontract.Version, p.cfg.Name)
 	}
@@ -120,6 +133,7 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 		return nil, fmt.Errorf("子プロセスとの最初のやり取りに失敗しました: %w", err)
 	}
 	c.handles.worker.Store(resp.Msg.GetSupportsJobs())
+	c.supportsRecorded = resp.Msg.GetSupportsRecorded()
 	return c, nil
 }
 

@@ -96,7 +96,7 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	service := &itemService{items: items, blobs: blobs, log: log, extensions: extensions, jobs: jobs, lending: lending}
 	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending, children: children}
 	// 拡張機能は, 渡されたリーダをすぐに使うことがある.
-	subscribe(cfg.Extensions, service, signal, s.loans)
+	subscribe(slices.Concat(cfg.Extensions, registrations), service, signal, s.loans)
 	return s, nil
 }
 

@@ -36,7 +36,8 @@ func Serve(name string, ext extension.Extension) error {
 	client := childproc.NewClient(conns.Call, 0, 0)
 	s := &service{
 		name: name, ext: ext,
-		handles: childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL),
+		recorded: recordedReader{client: childprocessv1alpha1connect.NewRecordedReaderServiceClient(client, childcontract.BaseURL)},
+		handles:  childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL),
 	}
 	mux.Handle(childprocessv1alpha1connect.NewExtensionServiceHandler(s))
 	if _, ok := ext.(extension.Worker); ok {
@@ -47,18 +48,24 @@ func Serve(name string, ext extension.Extension) error {
 }
 
 type service struct {
-	name    string
-	ext     extension.Extension
-	handles childprocessv1alpha1connect.HandleServiceClient
+	subscribed sync.Once
+	recorded   recordedReader
+	name       string
+	ext        extension.Extension
+	handles    childprocessv1alpha1connect.HandleServiceClient
 }
 
 func (s *service) handle(ctx context.Context, id string) handle {
 	return handle{client: s.handles, call: id, ctx: ctx}
 }
 
-func (s *service) Handshake(context.Context, *connect.Request[childprocessv1alpha1.HandshakeRequest]) (*connect.Response[childprocessv1alpha1.HandshakeResponse], error) {
+func (s *service) Handshake(_ context.Context, req *connect.Request[childprocessv1alpha1.HandshakeRequest]) (*connect.Response[childprocessv1alpha1.HandshakeResponse], error) {
 	_, worker := s.ext.(extension.Worker)
-	return connect.NewResponse(&childprocessv1alpha1.HandshakeResponse{Contract: childcontract.Version, Extension: s.name, SupportsJobs: worker}), nil
+	subscriber, supportsRecorded := s.ext.(extension.Subscriber)
+	if supportsRecorded && req.Msg.GetSubscribeRecorded() && req.Msg.GetContract() == childcontract.Version && req.Msg.GetExtension() == s.name {
+		s.subscribed.Do(func() { subscriber.Subscribe(extension.SubscribeRequest{Reader: s.recorded}) })
+	}
+	return connect.NewResponse(&childprocessv1alpha1.HandshakeResponse{Contract: childcontract.Version, Extension: s.name, SupportsJobs: worker, SupportsRecorded: supportsRecorded}), nil
 }
 
 func (s *service) Validate(ctx context.Context, req *connect.Request[childprocessv1alpha1.ValidateRequest]) (*connect.Response[childprocessv1alpha1.ValidateResponse], error) {
