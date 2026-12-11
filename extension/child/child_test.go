@@ -124,6 +124,8 @@ func (e *endless) Close() error {
 func (testExtension) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
 	mode, arg, _ := strings.Cut(string(req.Revision.GetContent().GetExtensionData()), " ")
 	switch mode {
+	case "headers":
+		return openHeaders(req, arg)
 	case "pid":
 		return text(strconv.Itoa(os.Getpid()))
 	case "crash":
@@ -358,4 +360,71 @@ func TestProxy_NotResponding(t *testing.T) {
 		_, err := open(t, proxy, "pid")
 		wantUnavailable(t, "閉じた後", err, extension.NotResponding)
 	})
+}
+
+type trackedStream struct {
+	io.Reader
+	path string
+}
+
+func (s trackedStream) Close() error { return os.WriteFile(s.path, nil, 0o600) }
+
+func openHeaders(req extension.OpenRequest, path string) (extension.OpenResult, error) {
+	if req.DerivedFromHeads["source"] != "head" {
+		return extension.OpenResult{}, errors.New("derived_from の head が届かなかった")
+	}
+	policy := "default-src 'none'"
+	result := extension.OpenResult{ContentSecurityPolicy: &policy}
+	if path == "saved" {
+		result.RevisionID = "output"
+		return result, nil
+	}
+	if req.HeadOnly {
+		policy = ""
+	} else {
+		result.ContentSecurityPolicy = nil
+	}
+	result.Stream = trackedStream{strings.NewReader("body"), path}
+	return result, nil
+}
+
+func TestOpenHeaders(t *testing.T) {
+	proxy, _ := newProxy(t, childextension.Config{}, os.Args[0], name)
+	for _, mode := range []string{"head", "body", "saved"} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "closed")
+			if mode == "saved" {
+				path = mode
+			}
+			result, err := proxy.Open(t.Context(), extension.OpenRequest{Revision: revision("headers " + path), HeadOnly: mode == "head", DerivedFromHeads: map[string]string{"source": "head"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy := result.ContentSecurityPolicy
+			if mode == "saved" {
+				if result.RevisionID != "output" || policy == nil || *policy != "default-src 'none'" {
+					t.Errorf("保存済みの出力 = %+v", result)
+				}
+				return
+			}
+			if result.Stream == nil {
+				t.Fatal("ストリームが無い")
+			}
+			defer func() { _ = result.Stream.Close() }()
+			data, err := io.ReadAll(result.Stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "head" {
+				if len(data) != 0 || policy == nil || *policy != "" {
+					t.Errorf("HEAD: data = %q, policy = %v", data, policy)
+				}
+			} else if string(data) != "body" || policy != nil {
+				t.Errorf("GET: data = %q, policy = %v", data, policy)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("読み終えたストリームの Close: %v", err)
+			}
+		})
+	}
 }
