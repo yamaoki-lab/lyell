@@ -43,15 +43,28 @@ func TestMain(m *testing.M) {
 // testExtension は, revision のデータが表す動作をする.
 type testExtension struct{}
 
-func (testExtension) Validate(_ context.Context, req extension.ValidateRequest) error {
-	if string(req.Revision.GetContent().GetExtensionData()) == "reject" {
+// kept は, 呼び出しが終わった後のハンドル.
+var kept extension.Handle
+
+func (testExtension) Validate(ctx context.Context, req extension.ValidateRequest) error {
+	switch string(req.Revision.GetContent().GetExtensionData()) {
+	case "reject":
 		return errors.New("このデータは使えません")
+	case "keep":
+		kept = req.Handle
+	case "validate-write":
+		// Validate のハンドルには無い操作.
+		_, _, err := req.Handle.(extension.OpenHandle).WriteBlob(ctx, strings.NewReader("x"))
+		return err
 	}
 	return nil
 }
 
-// ReviewRecords は, 受け取った記録をエラーで返す.
-func (testExtension) ReviewRecords(_ context.Context, req extension.ReviewRequest) error {
+// ReviewRecords は, 出力の記録を全て削除する. 他の記録に対しては, エラーを返す.
+func (testExtension) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
+	if string(req.Records[0].Key) == outputKey {
+		return req.Handle.DeleteRecord(ctx, req.Records[0].Key)
+	}
 	return fmt.Errorf("%s %s %d", req.Records[0].Key, req.Records[0].RevisionID, req.Records[0].MarkTime.Unix())
 }
 
@@ -79,7 +92,7 @@ func (e *endless) Close() error {
 	return os.WriteFile(e.file, nil, 0o600)
 }
 
-func (testExtension) Open(_ context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
+func (testExtension) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
 	mode, arg, _ := strings.Cut(string(req.Revision.GetContent().GetExtensionData()), " ")
 	switch mode {
 	case "pid":
@@ -97,6 +110,13 @@ func (testExtension) Open(_ context.Context, req extension.OpenRequest) (extensi
 		return text(strings.Repeat("0123456789", 20_000))
 	case "endless":
 		return extension.OpenResult{Stream: &endless{first: strings.NewReader("first"), closed: make(chan struct{}), file: arg}}, nil
+	case "output":
+		return output(ctx, req)
+	case "errors":
+		return handleErrors(ctx, req.Handle, arg)
+	case "kept":
+		_, err := kept.Read(ctx, &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: req.Revision.GetId()}})
+		return text(strconv.FormatBool(errors.Is(err, extension.ErrHandleClosed)))
 	}
 	return text("")
 }

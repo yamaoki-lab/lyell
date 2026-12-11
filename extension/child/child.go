@@ -6,7 +6,7 @@
 //		}
 //	}
 //
-// 拡張機能は, Lyell のプロセスの中で動かす時と同じものを渡せる. ただし, Open のストリームは Seek できないので, Range には応答しない. ハンドルはまだ使えず, errors.ErrUnsupported を返す.
+// 拡張機能は, Lyell のプロセスの中で動かす時と同じものを渡せる. ただし, Open のストリームは Seek できないので, Range には応答しない. ジョブとファイルの貸し出しはまだ使えず, errors.ErrUnsupported を返す.
 package child
 
 import (
@@ -33,14 +33,18 @@ func Serve(name string, ext extension.Extension) error {
 	}
 	defer func() { _ = conns.Close() }()
 	mux := http.NewServeMux()
-	mux.Handle(childprocessv1alpha1connect.NewExtensionServiceHandler(&service{name: name, ext: ext}))
+	mux.Handle(childprocessv1alpha1connect.NewExtensionServiceHandler(&service{
+		name: name, ext: ext,
+		handles: childprocessv1alpha1connect.NewHandleServiceClient(childproc.NewClient(conns.Call, 0, 0), childcontract.BaseURL),
+	}))
 	childproc.ServeHTTP(conns.Serve, mux)
 	return nil
 }
 
 type service struct {
-	name string
-	ext  extension.Extension
+	name    string
+	ext     extension.Extension
+	handles childprocessv1alpha1connect.HandleServiceClient
 }
 
 func (s *service) Handshake(context.Context, *connect.Request[childprocessv1alpha1.HandshakeRequest]) (*connect.Response[childprocessv1alpha1.HandshakeResponse], error) {
@@ -48,23 +52,23 @@ func (s *service) Handshake(context.Context, *connect.Request[childprocessv1alph
 }
 
 func (s *service) Validate(ctx context.Context, req *connect.Request[childprocessv1alpha1.ValidateRequest]) (*connect.Response[childprocessv1alpha1.ValidateResponse], error) {
-	err := s.ext.Validate(ctx, extension.ValidateRequest{Revision: req.Msg.GetRevision(), Handle: unsupported{}})
+	err := s.ext.Validate(ctx, extension.ValidateRequest{Revision: req.Msg.GetRevision(), Handle: handle{client: s.handles, call: req.Msg.GetCallId()}})
 	return connect.NewResponse(&childprocessv1alpha1.ValidateResponse{Failure: childcontract.EncodeFailure(err)}), nil
 }
 
 func (s *service) ReviewRecords(ctx context.Context, req *connect.Request[childprocessv1alpha1.ReviewRecordsRequest]) (*connect.Response[childprocessv1alpha1.ReviewRecordsResponse], error) {
 	records := make([]extension.Record, len(req.Msg.GetRecords()))
 	for i, r := range req.Msg.GetRecords() {
-		records[i] = extension.Record{Key: r.GetKey(), RevisionID: r.GetRevisionId(), MarkTime: r.GetMarkTime().AsTime()}
+		records[i] = recordFromProto(r)
 	}
-	err := s.ext.ReviewRecords(ctx, extension.ReviewRequest{Records: records, Handle: unsupported{}})
+	err := s.ext.ReviewRecords(ctx, extension.ReviewRequest{Records: records, Handle: handle{client: s.handles, call: req.Msg.GetCallId()}})
 	return connect.NewResponse(&childprocessv1alpha1.ReviewRecordsResponse{Failure: childcontract.EncodeFailure(err)}), nil
 }
 
 func (s *service) Open(ctx context.Context, req *connect.Request[childprocessv1alpha1.OpenRequest], stream *connect.ServerStream[childprocessv1alpha1.OpenResponse]) error {
 	result, err := s.ext.Open(ctx, extension.OpenRequest{
 		Revision: req.Msg.GetRevision(), HeadOnly: req.Msg.GetHeadOnly(), DerivedFromHeads: req.Msg.GetDerivedFromHeads(),
-		Handle: unsupported{},
+		Handle: handle{client: s.handles, call: req.Msg.GetCallId()},
 	})
 	if err != nil {
 		return stream.Send(&childprocessv1alpha1.OpenResponse{Part: &childprocessv1alpha1.OpenResponse_Failure{Failure: childcontract.EncodeFailure(err)}})
