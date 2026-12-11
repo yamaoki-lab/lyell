@@ -19,7 +19,7 @@ func (h handle) LendBlob(ctx context.Context, revisionID string) (extension.Lent
 	if err != nil {
 		return extension.LentFile{}, err
 	}
-	context.AfterFunc(h.ctx, func() { _ = file.Close() })
+	context.AfterFunc(h.files, func() { _ = file.Close() })
 	return extension.LentFile{Path: path, File: file}, nil
 }
 

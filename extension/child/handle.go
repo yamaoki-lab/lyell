@@ -18,6 +18,7 @@ import (
 type handle struct {
 	client childprocessv1alpha1connect.HandleServiceClient
 	ctx    context.Context
+	files  context.Context // 終了すると, 子プロセスで開いたファイルを閉じる.
 	call   string
 }
 

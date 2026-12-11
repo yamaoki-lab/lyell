@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package lyell.childprocess.v1alpha1;
+
+import "lyell/api/v1alpha1/item.proto";
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
+
+// BorrowRequest は, 記録された revision の貸し出しを求める.
+message BorrowRequest {
+  // revision_id は, 借りる revision の ID.
+  string revision_id = 1;
+}
+
+// BorrowResponse は, 借りた revision とその操作に使うハンドルを表す.
+message BorrowResponse {
+  // revision は, 借りた時点の内容.
+  lyell.api.v1alpha1.Revision revision = 1;
+  // call_id は, この接続の HandleService で返却まで使える ID.
+  string call_id = 2;
+}

@@ -2,7 +2,6 @@ package child
 
 import (
 	"context"
-	"errors"
 
 	"github.com/yamaoki-lab/lyell/extension"
 	pb "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1"
@@ -10,7 +9,8 @@ import (
 )
 
 type recordedReader struct {
-	client childprocessv1alpha1connect.RecordedReaderServiceClient
+	handles childprocessv1alpha1connect.HandleServiceClient
+	client  childprocessv1alpha1connect.RecordedReaderServiceClient
 }
 
 func (r recordedReader) Progress(ctx context.Context) (extension.Progress, error) {
@@ -35,9 +35,4 @@ func (r recordedReader) ReadAfter(ctx context.Context, number int64) ([]extensio
 func (r recordedReader) ReportProcessed(ctx context.Context, number int64) error {
 	_, err := call(ctx, r.client.ReportProcessed, &pb.ReportProcessedRequest{Number: number})
 	return err
-}
-
-// Borrow は, まだ子プロセスに転送しない.
-func (r recordedReader) Borrow(context.Context, string) (extension.Borrowed, error) {
-	return extension.Borrowed{}, errors.ErrUnsupported
 }

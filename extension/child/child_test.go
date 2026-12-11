@@ -37,6 +37,8 @@ func TestMain(m *testing.M) {
 			switch os.Args[3] {
 			case "jobs":
 				ext = jobExtension{}
+			case "borrow":
+				ext = borrowingExtension{result: os.Args[4]}
 			case "recorded-probe":
 				os.Exit(probeRecorded())
 			case "recorded", "recorded-crash":

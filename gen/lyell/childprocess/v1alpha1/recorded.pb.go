@@ -384,7 +384,7 @@ var File_lyell_childprocess_v1alpha1_recorded_proto protoreflect.FileDescriptor
 
 const file_lyell_childprocess_v1alpha1_recorded_proto_rawDesc = "" +
 	"\n" +
-	"*lyell/childprocess/v1alpha1/recorded.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1dlyell/api/v1alpha1/item.proto\"\x11\n" +
+	"*lyell/childprocess/v1alpha1/recorded.proto\x12\x1blyell.childprocess.v1alpha1\x1a\x1dlyell/api/v1alpha1/item.proto\x1a(lyell/childprocess/v1alpha1/borrow.proto\"\x11\n" +
 	"\x0fProgressRequest\"H\n" +
 	"\x10ProgressResponse\x12\x1c\n" +
 	"\tprocessed\x18\x01 \x01(\x03R\tprocessed\x12\x16\n" +
@@ -403,11 +403,12 @@ const file_lyell_childprocess_v1alpha1_recorded_proto_rawDesc = "" +
 	"\amade_by\x18\x06 \x01(\tR\x06madeBy\"0\n" +
 	"\x16ReportProcessedRequest\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\"\x19\n" +
-	"\x17ReportProcessedResponse2\xea\x02\n" +
+	"\x17ReportProcessedResponse2\xd1\x03\n" +
 	"\x15RecordedReaderService\x12g\n" +
 	"\bProgress\x12,.lyell.childprocess.v1alpha1.ProgressRequest\x1a-.lyell.childprocess.v1alpha1.ProgressResponse\x12j\n" +
 	"\tReadAfter\x12-.lyell.childprocess.v1alpha1.ReadAfterRequest\x1a..lyell.childprocess.v1alpha1.ReadAfterResponse\x12|\n" +
-	"\x0fReportProcessed\x123.lyell.childprocess.v1alpha1.ReportProcessedRequest\x1a4.lyell.childprocess.v1alpha1.ReportProcessedResponseBSZQgithub.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1b\x06proto3"
+	"\x0fReportProcessed\x123.lyell.childprocess.v1alpha1.ReportProcessedRequest\x1a4.lyell.childprocess.v1alpha1.ReportProcessedResponse\x12e\n" +
+	"\x06Borrow\x12*.lyell.childprocess.v1alpha1.BorrowRequest\x1a+.lyell.childprocess.v1alpha1.BorrowResponse(\x010\x01BSZQgithub.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1b\x06proto3"
 
 var (
 	file_lyell_childprocess_v1alpha1_recorded_proto_rawDescOnce sync.Once
@@ -431,6 +432,8 @@ var file_lyell_childprocess_v1alpha1_recorded_proto_goTypes = []any{
 	(*ReportProcessedRequest)(nil),  // 5: lyell.childprocess.v1alpha1.ReportProcessedRequest
 	(*ReportProcessedResponse)(nil), // 6: lyell.childprocess.v1alpha1.ReportProcessedResponse
 	(v1alpha1.ItemKind)(0),          // 7: lyell.api.v1alpha1.ItemKind
+	(*BorrowRequest)(nil),           // 8: lyell.childprocess.v1alpha1.BorrowRequest
+	(*BorrowResponse)(nil),          // 9: lyell.childprocess.v1alpha1.BorrowResponse
 }
 var file_lyell_childprocess_v1alpha1_recorded_proto_depIdxs = []int32{
 	4, // 0: lyell.childprocess.v1alpha1.ReadAfterResponse.revisions:type_name -> lyell.childprocess.v1alpha1.RecordedRevision
@@ -438,11 +441,13 @@ var file_lyell_childprocess_v1alpha1_recorded_proto_depIdxs = []int32{
 	0, // 2: lyell.childprocess.v1alpha1.RecordedReaderService.Progress:input_type -> lyell.childprocess.v1alpha1.ProgressRequest
 	2, // 3: lyell.childprocess.v1alpha1.RecordedReaderService.ReadAfter:input_type -> lyell.childprocess.v1alpha1.ReadAfterRequest
 	5, // 4: lyell.childprocess.v1alpha1.RecordedReaderService.ReportProcessed:input_type -> lyell.childprocess.v1alpha1.ReportProcessedRequest
-	1, // 5: lyell.childprocess.v1alpha1.RecordedReaderService.Progress:output_type -> lyell.childprocess.v1alpha1.ProgressResponse
-	3, // 6: lyell.childprocess.v1alpha1.RecordedReaderService.ReadAfter:output_type -> lyell.childprocess.v1alpha1.ReadAfterResponse
-	6, // 7: lyell.childprocess.v1alpha1.RecordedReaderService.ReportProcessed:output_type -> lyell.childprocess.v1alpha1.ReportProcessedResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
+	8, // 5: lyell.childprocess.v1alpha1.RecordedReaderService.Borrow:input_type -> lyell.childprocess.v1alpha1.BorrowRequest
+	1, // 6: lyell.childprocess.v1alpha1.RecordedReaderService.Progress:output_type -> lyell.childprocess.v1alpha1.ProgressResponse
+	3, // 7: lyell.childprocess.v1alpha1.RecordedReaderService.ReadAfter:output_type -> lyell.childprocess.v1alpha1.ReadAfterResponse
+	6, // 8: lyell.childprocess.v1alpha1.RecordedReaderService.ReportProcessed:output_type -> lyell.childprocess.v1alpha1.ReportProcessedResponse
+	9, // 9: lyell.childprocess.v1alpha1.RecordedReaderService.Borrow:output_type -> lyell.childprocess.v1alpha1.BorrowResponse
+	6, // [6:10] is the sub-list for method output_type
+	2, // [2:6] is the sub-list for method input_type
 	2, // [2:2] is the sub-list for extension type_name
 	2, // [2:2] is the sub-list for extension extendee
 	0, // [0:2] is the sub-list for field type_name
@@ -453,6 +458,7 @@ func file_lyell_childprocess_v1alpha1_recorded_proto_init() {
 	if File_lyell_childprocess_v1alpha1_recorded_proto != nil {
 		return
 	}
+	file_lyell_childprocess_v1alpha1_borrow_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

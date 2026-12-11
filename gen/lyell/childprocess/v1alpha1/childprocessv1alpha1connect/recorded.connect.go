@@ -42,6 +42,9 @@ const (
 	// RecordedReaderServiceReportProcessedProcedure is the fully-qualified name of the
 	// RecordedReaderService's ReportProcessed RPC.
 	RecordedReaderServiceReportProcessedProcedure = "/lyell.childprocess.v1alpha1.RecordedReaderService/ReportProcessed"
+	// RecordedReaderServiceBorrowProcedure is the fully-qualified name of the RecordedReaderService's
+	// Borrow RPC.
+	RecordedReaderServiceBorrowProcedure = "/lyell.childprocess.v1alpha1.RecordedReaderService/Borrow"
 )
 
 // RecordedReaderServiceClient is a client for the lyell.childprocess.v1alpha1.RecordedReaderService
@@ -53,6 +56,8 @@ type RecordedReaderServiceClient interface {
 	ReadAfter(context.Context, *connect.Request[v1alpha1.ReadAfterRequest]) (*connect.Response[v1alpha1.ReadAfterResponse], error)
 	// ReportProcessed は, 接続先の拡張機能が処理した番号を保存する.
 	ReportProcessed(context.Context, *connect.Request[v1alpha1.ReportProcessedRequest]) (*connect.Response[v1alpha1.ReportProcessedResponse], error)
+	// Borrow は, 1 件の要求に 1 件の応答を返し, 要求側が閉じられるまで貸し出す. 返却を終えると応答側も閉じる.
+	Borrow(context.Context) *connect.BidiStreamForClient[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse]
 }
 
 // NewRecordedReaderServiceClient constructs a client for the
@@ -85,6 +90,12 @@ func NewRecordedReaderServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(recordedReaderServiceMethods.ByName("ReportProcessed")),
 			connect.WithClientOptions(opts...),
 		),
+		borrow: connect.NewClient[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse](
+			httpClient,
+			baseURL+RecordedReaderServiceBorrowProcedure,
+			connect.WithSchema(recordedReaderServiceMethods.ByName("Borrow")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -93,6 +104,7 @@ type recordedReaderServiceClient struct {
 	progress        *connect.Client[v1alpha1.ProgressRequest, v1alpha1.ProgressResponse]
 	readAfter       *connect.Client[v1alpha1.ReadAfterRequest, v1alpha1.ReadAfterResponse]
 	reportProcessed *connect.Client[v1alpha1.ReportProcessedRequest, v1alpha1.ReportProcessedResponse]
+	borrow          *connect.Client[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse]
 }
 
 // Progress calls lyell.childprocess.v1alpha1.RecordedReaderService.Progress.
@@ -110,6 +122,11 @@ func (c *recordedReaderServiceClient) ReportProcessed(ctx context.Context, req *
 	return c.reportProcessed.CallUnary(ctx, req)
 }
 
+// Borrow calls lyell.childprocess.v1alpha1.RecordedReaderService.Borrow.
+func (c *recordedReaderServiceClient) Borrow(ctx context.Context) *connect.BidiStreamForClient[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse] {
+	return c.borrow.CallBidiStream(ctx)
+}
+
 // RecordedReaderServiceHandler is an implementation of the
 // lyell.childprocess.v1alpha1.RecordedReaderService service.
 type RecordedReaderServiceHandler interface {
@@ -119,6 +136,8 @@ type RecordedReaderServiceHandler interface {
 	ReadAfter(context.Context, *connect.Request[v1alpha1.ReadAfterRequest]) (*connect.Response[v1alpha1.ReadAfterResponse], error)
 	// ReportProcessed は, 接続先の拡張機能が処理した番号を保存する.
 	ReportProcessed(context.Context, *connect.Request[v1alpha1.ReportProcessedRequest]) (*connect.Response[v1alpha1.ReportProcessedResponse], error)
+	// Borrow は, 1 件の要求に 1 件の応答を返し, 要求側が閉じられるまで貸し出す. 返却を終えると応答側も閉じる.
+	Borrow(context.Context, *connect.BidiStream[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse]) error
 }
 
 // NewRecordedReaderServiceHandler builds an HTTP handler from the service implementation. It
@@ -146,6 +165,12 @@ func NewRecordedReaderServiceHandler(svc RecordedReaderServiceHandler, opts ...c
 		connect.WithSchema(recordedReaderServiceMethods.ByName("ReportProcessed")),
 		connect.WithHandlerOptions(opts...),
 	)
+	recordedReaderServiceBorrowHandler := connect.NewBidiStreamHandler(
+		RecordedReaderServiceBorrowProcedure,
+		svc.Borrow,
+		connect.WithSchema(recordedReaderServiceMethods.ByName("Borrow")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/lyell.childprocess.v1alpha1.RecordedReaderService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case RecordedReaderServiceProgressProcedure:
@@ -154,6 +179,8 @@ func NewRecordedReaderServiceHandler(svc RecordedReaderServiceHandler, opts ...c
 			recordedReaderServiceReadAfterHandler.ServeHTTP(w, r)
 		case RecordedReaderServiceReportProcessedProcedure:
 			recordedReaderServiceReportProcessedHandler.ServeHTTP(w, r)
+		case RecordedReaderServiceBorrowProcedure:
+			recordedReaderServiceBorrowHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -173,4 +200,8 @@ func (UnimplementedRecordedReaderServiceHandler) ReadAfter(context.Context, *con
 
 func (UnimplementedRecordedReaderServiceHandler) ReportProcessed(context.Context, *connect.Request[v1alpha1.ReportProcessedRequest]) (*connect.Response[v1alpha1.ReportProcessedResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.RecordedReaderService.ReportProcessed is not implemented"))
+}
+
+func (UnimplementedRecordedReaderServiceHandler) Borrow(context.Context, *connect.BidiStream[v1alpha1.BorrowRequest, v1alpha1.BorrowResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("lyell.childprocess.v1alpha1.RecordedReaderService.Borrow is not implemented"))
 }

@@ -117,7 +117,7 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 	mux := http.NewServeMux()
 	mux.Handle(childprocessv1alpha1connect.NewHandleServiceHandler(c.handles))
 	if p.recorded != nil {
-		mux.Handle(childprocessv1alpha1connect.NewRecordedReaderServiceHandler(p.recorded))
+		mux.Handle(childprocessv1alpha1connect.NewRecordedReaderServiceHandler(recordedService{p.recorded, c.handles}))
 	}
 	go childproc.ServeHTTP(serve, mux)
 
