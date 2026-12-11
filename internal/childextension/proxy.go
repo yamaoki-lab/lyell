@@ -96,12 +96,12 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 	serve, call := process.Conns()
 	c := &child{process: process, handles: &handles{calls: make(map[string]any)}}
 	// 接続の切れた子プロセスは使えないので止め, 次の呼び出しで起動し直す.
-	watched := &watchedConn{Conn: call, closed: func() {
-		if !c.broken.Swap(true) {
-			go process.Stop()
-		}
-	}}
-	client := childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout)
+	watched := &watchedConn{Conn: call, closed: sync.OnceFunc(func() {
+		c.broken.Store(true)
+		go process.Stop()
+	})}
+	// ping の時間切れでは, HTTP/2 が接続を閉じる前に呼び出し元が戻り得る.
+	client := childproc.NewClient(watched, p.cfg.PingInterval, p.cfg.PingTimeout, func() { c.broken.Store(true) })
 	c.client = childprocessv1alpha1connect.NewExtensionServiceClient(client, childcontract.BaseURL)
 	c.worker = childprocessv1alpha1connect.NewWorkerServiceClient(client, childcontract.BaseURL)
 	mux := http.NewServeMux()

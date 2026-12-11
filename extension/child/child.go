@@ -33,7 +33,7 @@ func Serve(name string, ext extension.Extension) error {
 	}
 	defer func() { _ = conns.Close() }()
 	mux := http.NewServeMux()
-	client := childproc.NewClient(conns.Call, 0, 0)
+	client := childproc.NewClient(conns.Call, 0, 0, nil)
 	s := &service{
 		name: name, ext: ext,
 		handles: childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL),
