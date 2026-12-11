@@ -47,9 +47,11 @@ type Config struct {
 type Server struct {
 	items      *itemstore.Store
 	extensions map[string]extension.Extension
+	service    *itemService
 	blobs      *blobstore.Store
 	log        *slog.Logger
 	signal     *recordedSignal
+	loans      *loans
 	jobs       *jobqueue.Queue
 	lending    *blobstore.Lending
 }
@@ -85,9 +87,12 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if err := items.NoteExtensions(ctx, slices.Collect(maps.Keys(extensions)), time.Now()); err != nil {
 		return nil, errors.Join(err, items.Close())
 	}
-	subscribe(cfg.Extensions, items, signal)
 	jobs := jobqueue.New(jobqueue.Config{Cores: cfg.JobCores, Logger: log})
-	return &Server{items: items, blobs: blobs, log: log, extensions: extensions, signal: signal, jobs: jobs, lending: lending}, nil
+	service := &itemService{items: items, blobs: blobs, log: log, extensions: extensions, jobs: jobs, lending: lending}
+	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending}
+	// 拡張機能は, 渡されたリーダをすぐに使うことがある.
+	subscribe(cfg.Extensions, service, signal, s.loans)
+	return s, nil
 }
 
 // maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
@@ -96,23 +101,23 @@ const maxMessageBytes = 1 << 20
 // Register は, API のパスを mux に登録する.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
-	service := &itemService{items: s.items, blobs: s.blobs, log: s.log, extensions: s.extensions, jobs: s.jobs, lending: s.lending}
-	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(service, connect.WithReadMaxBytes(maxMessageBytes)))
+	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(s.service, connect.WithReadMaxBytes(maxMessageBytes)))
 	mux.Handle(newJobServiceHandler(s.jobs))
 	b := &blobHandler{blobs: s.blobs, log: s.log}
 	// GET のパターンは HEAD にも一致する. 他のメソッドには, mux が 405 を返す.
 	mux.HandleFunc("GET "+blobPath, b.get)
 	mux.HandleFunc("PUT "+blobPath, b.put)
-	c := &contentHandler{service: service, blobs: b, errors: connect.NewErrorWriter()}
+	c := &contentHandler{service: s.service, blobs: b, errors: connect.NewErrorWriter()}
 	mux.HandleFunc("GET "+revisionsPath+"{id}/content", c.revision)
 	mux.HandleFunc("GET "+itemsPath+"{id}/content", c.item)
 }
 
-// Close は, 実行中のジョブをキャンセルして終わるのを待ち, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
+// Close は, リーダと, それを通じて貸し出したハンドルを使えなくし, 実行中のジョブをキャンセルして終わるのを待ち, DB を閉じる. 処理中のリクエストが全て終了してから (http.Server.Shutdown の後で) 呼ぶ.
 // 拡張機能のストリームと JobService の WatchJobs は終わらないことがあり, Shutdown はそれを待ち続ける. 組み込む側は, http.Server の BaseContext に渡した context をキャンセルして, それらを終わらせる.
 func (s *Server) Close() error {
 	// DB を閉じたことによるエラーを ErrReaderClosed にするため, 先にリーダを閉じる.
 	s.signal.close()
+	s.loans.close()
 	s.jobs.Close()
 	return errors.Join(s.lending.Close(), s.items.Close())
 }

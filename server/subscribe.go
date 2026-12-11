@@ -67,13 +67,16 @@ type recordedReader struct {
 	name   string
 	items  recordedStore
 	signal *recordedSignal
+	// Borrow が使う.
+	service *itemService
+	loans   *loans
 }
 
 // subscribe は, 購読する拡張機能にリーダを渡す.
-func subscribe(registrations []extension.Registration, items recordedStore, signal *recordedSignal) {
+func subscribe(registrations []extension.Registration, service *itemService, signal *recordedSignal, loans *loans) {
 	for _, registration := range registrations {
 		if subscriber, ok := registration.Extension.(extension.Subscriber); ok {
-			subscriber.Subscribe(extension.SubscribeRequest{Reader: &recordedReader{name: registration.Name, items: items, signal: signal}})
+			subscriber.Subscribe(extension.SubscribeRequest{Reader: &recordedReader{name: registration.Name, items: service.items, signal: signal, service: service, loans: loans}})
 		}
 	}
 }
@@ -111,7 +114,8 @@ func recordedPage(recorded []itemstore.Recorded) []extension.Recorded {
 	page := make([]extension.Recorded, len(recorded))
 	for i, r := range recorded {
 		page[i] = extension.Recorded{
-			Number: r.Number, ItemID: r.ItemID.String(), RevisionID: r.RevisionID.String(), ItemKind: kindToProto(r.Kind), Extension: r.Extension,
+			Number: r.Number, ItemID: r.ItemID.String(), RevisionID: r.RevisionID.String(), ItemKind: kindToProto(r.Kind),
+			Extension: r.Extension, MadeBy: r.MadeBy,
 		}
 	}
 	return page

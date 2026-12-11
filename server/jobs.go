@@ -59,6 +59,9 @@ func (h jobHandle) SubmitJob(ctx context.Context, spec extension.JobSpec) (exten
 	return jobToExtension(job), err
 }
 
+// inJobKey は, ジョブに渡す context の印のキー. 他から借りたハンドルをジョブの中で使っても, WaitJob を断るために付ける.
+type inJobKey struct{}
+
 // runJob は, revision を開く時と同じハンドルを貸し出して, ジョブを実行させる. 待っている間に revision が削除されていても, 実行させて拡張機能に終わらせる.
 func (s *itemService) runJob(ctx context.Context, worker extension.Worker, name string, itemID, id itemstore.ID, req extension.JobRequest) error {
 	rev, err := s.items.Revision(ctx, id)
@@ -72,7 +75,7 @@ func (s *itemService) runJob(ctx context.Context, worker extension.Worker, name 
 	defer lent.close()
 	lent.inJob = true
 	req.Handle = lent
-	err = worker.RunJob(ctx, req)
+	err = worker.RunJob(context.WithValue(ctx, inJobKey{}, true), req)
 	var unavailable *extension.UnavailableError
 	if errors.As(err, &unavailable) {
 		return &jobqueue.BlockedError{Err: err}
@@ -109,7 +112,7 @@ func (h jobHandle) RetryJob(key []byte) (extension.Job, error) {
 }
 
 func (h jobHandle) WaitJob(ctx context.Context, key []byte) (extension.Job, error) {
-	if h.inJob {
+	if h.inJob || ctx.Value(inJobKey{}) != nil {
 		return extension.Job{}, extension.ErrWaitInJob
 	}
 	return h.with(func(o jobqueue.Owner) (jobqueue.Job, error) { return o.Wait(ctx, key) })
