@@ -3,6 +3,7 @@ syntax = "proto3";
 package lyell.childprocess.v1alpha1;
 
 import "lyell/api/v1alpha1/item.proto";
+import "lyell/childprocess/v1alpha1/borrow.proto";
 
 option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha1;childprocessv1alpha1";
 
@@ -14,6 +15,8 @@ service RecordedReaderService {
   rpc ReadAfter(ReadAfterRequest) returns (ReadAfterResponse);
   // ReportProcessed は, 接続先の拡張機能が処理した番号を保存する.
   rpc ReportProcessed(ReportProcessedRequest) returns (ReportProcessedResponse);
+  // Borrow は, 1 件の要求に 1 件の応答を返し, 要求側が閉じられるまで貸し出す. 返却を終えると応答側も閉じる.
+  rpc Borrow(stream BorrowRequest) returns (stream BorrowResponse);
 }
 
 // ProgressRequest は, 購読の進行状況のリクエスト.

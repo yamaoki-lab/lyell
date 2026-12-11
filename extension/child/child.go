@@ -34,10 +34,11 @@ func Serve(name string, ext extension.Extension) error {
 	defer func() { _ = conns.Close() }()
 	mux := http.NewServeMux()
 	client := childproc.NewClient(conns.Call, 0, 0)
+	handles := childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL)
 	s := &service{
 		name: name, ext: ext,
-		recorded: recordedReader{client: childprocessv1alpha1connect.NewRecordedReaderServiceClient(client, childcontract.BaseURL)},
-		handles:  childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL),
+		recorded: recordedReader{handles: handles, client: childprocessv1alpha1connect.NewRecordedReaderServiceClient(client, childcontract.BaseURL)},
+		handles:  handles,
 	}
 	mux.Handle(childprocessv1alpha1connect.NewExtensionServiceHandler(s))
 	if _, ok := ext.(extension.Worker); ok {
@@ -56,7 +57,7 @@ type service struct {
 }
 
 func (s *service) handle(ctx context.Context, id string) handle {
-	return handle{client: s.handles, call: id, ctx: ctx}
+	return handle{client: s.handles, call: id, ctx: ctx, files: ctx}
 }
 
 func (s *service) Handshake(_ context.Context, req *connect.Request[childprocessv1alpha1.HandshakeRequest]) (*connect.Response[childprocessv1alpha1.HandshakeResponse], error) {
