@@ -112,10 +112,14 @@ func (b *base) wait(ctx context.Context, box Box, key []byte) (extension.Job, er
 	}
 	pending := err == nil && job.State < extension.JobDone
 	if pending && b.app.SameJob != nil && !b.app.SameJob(box, job) {
-		if _, err := box.Handle.CancelJob(key); err != nil {
+		job, err = box.Handle.CancelJob(key)
+		if err != nil {
 			return extension.Job{}, err
 		}
-		// 同じキーのジョブは, 前のジョブが終わるまで投入できない.
+		pending = job.State < extension.JobDone
+	}
+	// キャンセル中のジョブは出力を返せない. 同じキーで投入し直せるよう, 終わるのを待つ.
+	if job.State == extension.JobCanceling {
 		if _, err := box.Handle.WaitJob(ctx, key); err != nil {
 			return extension.Job{}, err
 		}
