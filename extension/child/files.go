@@ -24,6 +24,9 @@ func (h handle) LendBlob(ctx context.Context, revisionID string) (extension.Lent
 }
 
 func (h handle) WorkDir() (string, error) {
+	if h.ctx.Err() != nil {
+		return "", extension.ErrHandleClosed
+	}
 	resp, err := call(h.ctx, h.client.WorkDir, &pb.WorkDirRequest{CallId: h.call})
 	return resp.GetPath(), err
 }
