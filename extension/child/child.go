@@ -69,7 +69,8 @@ func (s *service) Handshake(_ context.Context, req *connect.Request[childprocess
 }
 
 func (s *service) Validate(ctx context.Context, req *connect.Request[childprocessv1alpha1.ValidateRequest]) (*connect.Response[childprocessv1alpha1.ValidateResponse], error) {
-	err := s.ext.Validate(ctx, extension.ValidateRequest{Revision: req.Msg.GetRevision(), Handle: s.handle(ctx, req.Msg.GetCallId())})
+	h := struct{ extension.Handle }{s.handle(ctx, req.Msg.GetCallId())}
+	err := s.ext.Validate(ctx, extension.ValidateRequest{Revision: req.Msg.GetRevision(), Handle: h})
 	return connect.NewResponse(&childprocessv1alpha1.ValidateResponse{Failure: childcontract.EncodeFailure(err)}), nil
 }
 
@@ -78,7 +79,8 @@ func (s *service) ReviewRecords(ctx context.Context, req *connect.Request[childp
 	for i, r := range req.Msg.GetRecords() {
 		records[i] = recordFromProto(r)
 	}
-	err := s.ext.ReviewRecords(ctx, extension.ReviewRequest{Records: records, Handle: s.handle(ctx, req.Msg.GetCallId())})
+	h := struct{ extension.RecordHandle }{s.handle(ctx, req.Msg.GetCallId())}
+	err := s.ext.ReviewRecords(ctx, extension.ReviewRequest{Records: records, Handle: h})
 	return connect.NewResponse(&childprocessv1alpha1.ReviewRecordsResponse{Failure: childcontract.EncodeFailure(err)}), nil
 }
 

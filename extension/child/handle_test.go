@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
+	"github.com/yamaoki-lab/lyell/internal/childextension"
 	"github.com/yamaoki-lab/lyell/server"
 )
 
@@ -80,9 +82,6 @@ func handleErrors(ctx context.Context, h extension.OpenHandle, item string) (ext
 
 func TestHandle_Errors(t *testing.T) {
 	f := start(t, self())
-	if _, err := f.create("validate-write"); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "対象範囲") {
-		t.Errorf("Validate から書き込む CreateItem() error = %v, want 対象範囲のエラー", err)
-	}
 	f.wantOpen(f.mustCreate("errors "+f.mustCreate("pid")), 200, "true true true invalid_argument true")
 	// 終わった呼び出しの ID では, 何も読めない.
 	f.mustCreate("keep")
@@ -125,4 +124,98 @@ func TestHandle_Output(t *testing.T) {
 	}
 	f.wantOpen(box, 200, "")
 	wantAssets("記録の削除の後", 3)
+}
+
+// blobProbe は, 最初の部分が届くまで子が読み取りエラーを返すのを待たせる.
+type blobProbe struct {
+	extension.OpenHandle
+	received chan struct{}
+	finished chan error
+	partial  string
+}
+
+func (h *blobProbe) OpenBlob(_ context.Context, id string) (io.ReadCloser, error) {
+	if id == "missing" {
+		return nil, extension.ErrOutOfScope
+	}
+	return io.NopCloser(io.MultiReader(strings.NewReader("first"), iotest.ErrReader(extension.ErrNoBlob))), nil
+}
+
+func (h *blobProbe) WriteBlob(_ context.Context, r io.Reader) (string, int64, error) {
+	buf := make([]byte, len("partial"))
+	_, err := io.ReadFull(r, buf)
+	h.partial = string(buf)
+	close(h.received)
+	if err != nil || string(buf) != "partial" {
+		h.finished <- err
+		return "", 0, err
+	}
+	_, err = io.Copy(io.Discard, r)
+	h.finished <- err
+	return "", 0, err
+}
+
+func (h *blobProbe) Read(ctx context.Context, _ *apiv1alpha1.LinkTarget) (*apiv1alpha1.Revision, error) {
+	select {
+	case <-h.received:
+		return revision("received"), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type uploadFailure struct {
+	ctx context.Context
+	h   extension.Handle
+}
+
+func (r uploadFailure) Read([]byte) (int, error) {
+	if _, err := r.h.Read(r.ctx, &apiv1alpha1.LinkTarget{}); err != nil {
+		return 0, err
+	}
+	return 0, errRead
+}
+
+func blobErrors(ctx context.Context, h extension.OpenHandle) (extension.OpenResult, error) {
+	if _, err := h.OpenBlob(ctx, "missing"); !errors.Is(err, extension.ErrOutOfScope) {
+		return extension.OpenResult{}, fmt.Errorf("開く時: %v", err)
+	}
+	blob, err := h.OpenBlob(ctx, "broken")
+	if err != nil {
+		return extension.OpenResult{}, err
+	}
+	defer func() { _ = blob.Close() }()
+	data, err := io.ReadAll(blob)
+	if string(data) != "first" || !errors.Is(err, extension.ErrNoBlob) {
+		return extension.OpenResult{}, fmt.Errorf("読み取り中: %q, %v", data, err)
+	}
+	// Open が戻った時のキャンセルとは独立に, WriteBlob 自身が送信を中断する.
+	_, _, err = h.WriteBlob(context.WithoutCancel(ctx), io.MultiReader(strings.NewReader("partial"), uploadFailure{ctx, h}))
+	if !errors.Is(err, errRead) {
+		return extension.OpenResult{}, fmt.Errorf("WriteBlob: %v", err)
+	}
+	return text("checked")
+}
+
+func TestHandle_BlobErrors(t *testing.T) {
+	proxy, _ := newProxy(t, childextension.Config{}, os.Args[0], name)
+	h := blobProbe{received: make(chan struct{}), finished: make(chan error, 1)}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	result, err := proxy.Open(ctx, extension.OpenRequest{Revision: revision("blob-errors"), Handle: &h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Stream.Close() }()
+	select {
+	case err := <-h.finished:
+		if h.partial != "partial" {
+			t.Fatalf("先頭のデータ = %q", h.partial)
+		}
+		if err == nil {
+			t.Fatal("途中までのデータで WriteBlob が成功した")
+		}
+	case <-ctx.Done():
+		t.Fatal("WriteBlob が中断されなかった")
+	}
 }
