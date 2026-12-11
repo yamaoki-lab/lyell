@@ -125,6 +125,7 @@ func (s *Store) NoteExtensions(ctx context.Context, registered []string, now tim
 		}
 	}
 	// 記録は自身が作った item だけを指すので, 記録のある拡張機能は全て made_by に現れる.
+	// DISTINCT で INSERT OR IGNORE に渡す行を拡張機能ごとに 1 行に減らす.
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO extension_registrations (name, last_seen) SELECT DISTINCT made_by, ? FROM items WHERE made_by IS NOT NULL", now.UnixMilli()); err != nil {
 		return err
 	}

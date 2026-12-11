@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -211,6 +212,33 @@ func TestCollection_Listing(t *testing.T) {
 	}
 }
 
+func TestCollection_ListingIncludesFalseValues(t *testing.T) {
+	f := start(t, t.TempDir(), collection.Registration())
+	c := f.mustCreate(following(uuid.NewString()))
+	resp, body := f.do("GET", "items/"+c.GetId()+"/content", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET = %d, %s", resp.StatusCode, body)
+	}
+	var listing struct{ Entries []map[string]json.RawMessage }
+	if err := json.Unmarshal(body, &listing); err != nil || len(listing.Entries) != 1 {
+		t.Fatalf("一覧の JSON = %s, %v, want 1 件", body, err)
+	}
+	for _, field := range []string{"available", "pinned"} {
+		if got := string(listing.Entries[0][field]); got != "false" {
+			t.Errorf("%s = %q, want false", field, got)
+		}
+	}
+}
+
+func TestCollection_HeadOnlyHasNoStream(t *testing.T) {
+	// 一覧を作ろうとすると, この revision のデータの読み取りに失敗する.
+	rev := &apiv1alpha1.Revision{Content: &apiv1alpha1.RevisionContent{ExtensionData: []byte{0xff}}}
+	result, err := collection.Registration().Extension.Open(t.Context(), extension.OpenRequest{Revision: rev, HeadOnly: true})
+	if err != nil || result.Stream != nil || result.ContentType != "application/json" {
+		t.Errorf("HeadOnly の Open() = %+v, %v, want application/json のみ", result, err)
+	}
+}
+
 func TestCollection_Cycle(t *testing.T) {
 	f := start(t, t.TempDir(), collection.Registration())
 	first := f.mustCreate()
@@ -281,6 +309,24 @@ func TestBuild_ReturnsOtherErrors(t *testing.T) {
 	_, _, err := collection.Build(t.Context(), func(context.Context, string) (string, error) { return "", want }, "", []*collectionv1alpha1.Reference{following(uuid.NewString())})
 	if !errors.Is(err, want) {
 		t.Errorf("Build() error = %v, want %v", err, want)
+	}
+}
+
+func TestBuild_ClearsHeadWhenNotOnMachine(t *testing.T) {
+	itemID := uuid.NewString()
+	refs := []*collectionv1alpha1.Reference{following(itemID)}
+	data, _, err := collection.Build(t.Context(), func(context.Context, string) (string, error) {
+		return uuid.NewString(), extension.ErrNotOnMachine
+	}, "", refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var built collectionv1alpha1.Collection
+	if err := proto.Unmarshal(data, &built); err != nil || len(built.GetReferences()) != 1 {
+		t.Fatalf("Build() のデータ = %v, %v, want 参照 1 件", &built, err)
+	}
+	if ref := built.GetReferences()[0].GetItem(); ref.GetItemId() != itemID || ref.GetResolvedRevisionId() != "" {
+		t.Errorf("解決できなかった参照 = %v, want item_id のみ", ref)
 	}
 }
 

@@ -85,6 +85,13 @@ func (w *Watcher) push(c Change) {
 // notify は, ジョブの変更を全ての Watcher に伝える. q.mu を保持した状態で呼ぶ.
 func (q *Queue) notify(j *job) {
 	for w := range q.watchers {
-		w.push(Change{Job: j.Job})
+		w.push(Change{Job: j.snapshot()})
 	}
+}
+
+// WatcherCount は, 現在キューを監視している Watcher の数を返す.
+func (q *Queue) WatcherCount() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.watchers)
 }

@@ -5,16 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/yamaoki-lab/lyell/extension"
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
+	"github.com/yamaoki-lab/lyell/internal/jobqueue"
 )
 
 // workingExtension は, 開く処理とジョブを関数で行う拡張機能.
@@ -263,32 +266,75 @@ func TestJobs_PassesNiceAtStart(t *testing.T) {
 	})
 }
 
-// 待っている間に item が削除されても, ジョブを実行し, 拡張機能にこのマシンに無いことを伝える. 省電力モードの間は待つ.
+// 待っている間に revision が消えても, 元の item の範囲でジョブを実行する.
 func TestJobs_RevisionDeletedWhileWaiting(t *testing.T) {
 	s := startJobServer(t, 0)
-	s.run = func(ctx context.Context, req extension.JobRequest) error {
-		_, err := req.Handle.Read(ctx, revisionTarget(req.RevisionID))
-		return err
-	}
-	s.SetLowPower(true)
-	key := []byte("key")
-	s.open(contentExtension, func(ctx context.Context, rev *apiv1alpha1.Revision, h extension.OpenHandle) string {
-		j, err := h.SubmitJob(ctx, extension.JobSpec{Key: key, RevisionID: rev.GetId(), Nice: extension.JobIdle})
-		if err != nil || j.State != extension.JobWaiting {
-			t.Errorf("省電力モードの SubmitJob() = %+v, %v, want 待機中", j, err)
-		}
-		return ""
-	})
 	conn, err := sql.Open("sqlite", s.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.Exec("PRAGMA foreign_keys = OFF; DELETE FROM items; DELETE FROM revisions"); err != nil {
-		t.Fatal(err)
+	var originalItem string
+	s.run = func(ctx context.Context, req extension.JobRequest) error {
+		_, err := req.Handle.Read(ctx, revisionTarget(req.RevisionID))
+		if !errors.Is(err, extension.ErrNotOnMachine) {
+			t.Errorf("削除後の Read() error = %v, want ErrNotOnMachine", err)
+		}
+		const derived = apiv1alpha1.LinkType_LINK_TYPE_DERIVED_FROM
+		const belongs = apiv1alpha1.LinkType_LINK_TYPE_BELONGS_TO
+		out, err := req.Handle.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{
+			Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: contentExtension,
+		})
+		if err != nil {
+			return err
+		}
+		links := out.GetRevision().GetLinks().GetLinks()
+		if len(links) != 2 || !slices.ContainsFunc(links, func(link *apiv1alpha1.Link) bool { return proto.Equal(link, itemLink(derived, originalItem)) }) ||
+			!slices.ContainsFunc(links, func(link *apiv1alpha1.Link) bool { return proto.Equal(link, itemLink(belongs, originalItem)) }) {
+			t.Errorf("出力のリンク = %v, want 元の item %q へのリンク 2 件", links, originalItem)
+		}
+		items, err := req.Handle.OwnItems(ctx, extension.OwnItemsRequest{Target: itemLink(derived, originalItem).GetTarget()})
+		if err != nil {
+			return err
+		}
+		if len(items) != 1 || items[0].GetItemId() != out.GetItem().GetId() {
+			t.Errorf("OwnItems() = %v, want 作成した出力", items)
+		}
+		return nil
 	}
+	s.SetLowPower(true)
+	key := []byte("key")
+	s.open(contentExtension, func(ctx context.Context, rev *apiv1alpha1.Revision, h extension.OpenHandle) string {
+		originalItem = rev.GetItemId()
+		jobKey := []byte("key")
+		j, err := h.SubmitJob(ctx, extension.JobSpec{Key: jobKey, RevisionID: rev.GetId(), Nice: extension.JobIdle})
+		if err != nil || j.State != extension.JobWaiting {
+			t.Errorf("省電力モードの SubmitJob() = %+v, %v, want 待機中", j, err)
+			return ""
+		}
+		copy(jobKey, "new")
+		id, err := parseID(rev.GetId())
+		if err != nil {
+			t.Errorf("revision ID = %v", err)
+			return ""
+		}
+		if _, err := conn.Exec("PRAGMA foreign_keys = OFF"); err != nil {
+			t.Errorf("外部キーの無効化: %v", err)
+			return ""
+		}
+		if _, err := conn.Exec("DELETE FROM revisions WHERE id = ?", id[:]); err != nil {
+			t.Errorf("revision の削除: %v", err)
+			return ""
+		}
+		if _, err := h.SubmitJob(ctx, extension.JobSpec{Key: []byte("missing"), RevisionID: rev.GetId()}); !errors.Is(err, extension.ErrNotOnMachine) {
+			t.Errorf("削除後の SubmitJob() error = %v, want ErrNotOnMachine", err)
+		}
+		return ""
+	})
 	s.SetLowPower(false)
-	if j, err := s.jobs.Owner(contentExtension).Wait(t.Context(), key); err != nil || !errors.Is(j.Err, extension.ErrNotOnMachine) {
-		t.Errorf("Wait() = %+v, %v, want ErrNotOnMachine で失敗したジョブ", j, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if j, err := s.jobs.Owner(contentExtension).Wait(ctx, key); err != nil || j.State != jobqueue.StateDone {
+		t.Errorf("Wait() = %+v, %v, want 完了", j, err)
 	}
 }
