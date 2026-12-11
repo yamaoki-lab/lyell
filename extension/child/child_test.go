@@ -64,10 +64,15 @@ func (testExtension) Validate(ctx context.Context, req extension.ValidateRequest
 		return errors.New("このデータは使えません")
 	case "keep":
 		kept = req.Handle
-	case "validate-write":
-		// Validate のハンドルには無い操作.
-		_, _, err := req.Handle.(extension.OpenHandle).WriteBlob(ctx, strings.NewReader("x"))
-		return err
+	case "output":
+		if _, ok := req.Handle.(extension.OpenHandle); ok {
+			return errors.New("Validate に OpenHandle が渡された")
+		}
+		target := req.Revision.GetLinks().GetLinks()[0].GetTarget()
+		rev, err := req.Handle.Read(ctx, target)
+		if err != nil || rev.GetItemId() != target.GetItemId() {
+			return fmt.Errorf("Validate の Read: %v, %v", rev, err)
+		}
 	}
 	return nil
 }
@@ -75,7 +80,17 @@ func (testExtension) Validate(ctx context.Context, req extension.ValidateRequest
 // ReviewRecords は, 出力の記録を全て削除する. 他の記録に対しては, エラーを返す.
 func (testExtension) ReviewRecords(ctx context.Context, req extension.ReviewRequest) error {
 	if string(req.Records[0].Key) == outputKey {
-		return req.Handle.DeleteRecord(ctx, req.Records[0].Key)
+		if _, ok := req.Handle.(extension.OpenHandle); ok {
+			return errors.New("ReviewRecords に OpenHandle が渡された")
+		}
+		record, err := req.Handle.Record(ctx, req.Records[0].Key)
+		if err != nil || record.RevisionID != req.Records[0].RevisionID {
+			return fmt.Errorf("Record: %v, %v", record, err)
+		}
+		if err := req.Handle.MarkRecord(ctx, record.Key); err != nil {
+			return err
+		}
+		return req.Handle.DeleteRecord(ctx, record.Key)
 	}
 	return fmt.Errorf("%s %s %d", req.Records[0].Key, req.Records[0].RevisionID, req.Records[0].MarkTime.Unix())
 }
@@ -126,6 +141,8 @@ func (testExtension) Open(ctx context.Context, req extension.OpenRequest) (exten
 		return useFiles(ctx, req.Handle, arg)
 	case "output":
 		return output(ctx, req)
+	case "blob-errors":
+		return blobErrors(ctx, req.Handle)
 	case "errors":
 		return handleErrors(ctx, req.Handle, arg)
 	case "kept":

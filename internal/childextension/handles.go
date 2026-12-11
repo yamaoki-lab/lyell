@@ -159,7 +159,7 @@ func (s *handles) WriteBlob(ctx context.Context, stream *connect.ClientStream[ch
 	if err != nil {
 		return nil, err
 	}
-	sum, size, err := h.WriteBlob(ctx, &uploadReader{stream: stream})
+	sum, size, err := h.WriteBlob(ctx, &uploadReader{stream: stream, rest: stream.Msg().GetData()})
 	return respond(&childprocessv1alpha1.WriteBlobResponse{Sha256: sum, Size: size}, err)
 }
 
