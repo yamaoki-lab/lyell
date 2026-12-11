@@ -42,7 +42,7 @@ type Lending struct {
 	memoryDir string // 無ければ空
 	root      bool
 	// state は, ファイルの状態を読む. テストで時刻を粗くするために差し替える.
-	state func(os.FileInfo) fileState
+	state func(*os.File) (fileState, error)
 
 	mu           sync.Mutex
 	disk, memory *lendSession
@@ -51,7 +51,7 @@ type Lending struct {
 // NewLending は, store の blob を貸し出す Lending を返す. ディレクトリは, 最初に貸し出す時に作る.
 func NewLending(store *Store) *Lending {
 	// 一時ディレクトリは利用者の間で共有されることがある. 決まった名前のディレクトリを挟むと, 先に作った利用者しか使えないので, 直下にセッションのディレクトリを作る.
-	l := &Lending{store: store, diskDir: os.TempDir(), memoryDir: memoryLendDir(), root: os.Geteuid() == 0, state: stateOf}
+	l := &Lending{store: store, diskDir: os.TempDir(), memoryDir: memoryLendDir(), root: os.Geteuid() == 0, state: readFileState}
 	if lender, ok := store.backend.(Lender); ok {
 		l.lender, l.diskDir = lender, lender.LendDir()
 	}
@@ -108,8 +108,12 @@ type fileState struct {
 	modified, changed time.Time
 }
 
-func stateOf(info os.FileInfo) fileState {
-	return fileState{size: info.Size(), modified: info.ModTime(), changed: changeTime(info)}
+func readFileState(f *os.File) (fileState, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return fileState{}, err
+	}
+	return fileState{size: info.Size(), modified: info.ModTime(), changed: changeTime(info)}, nil
 }
 
 // Lease は, 1回の呼び出しの間に貸し出したもの. 複数の goroutine から同時に使える.
@@ -175,6 +179,9 @@ func (e *Lease) Lend(ctx context.Context, sum Sum) (*LentFile, error) {
 			err = l.waitClockPast(ctx, dir, lent.before.changed)
 		}
 		if err != nil {
+			if lent.watch != nil {
+				_ = lent.watch.Close()
+			}
 			if f != nil {
 				_ = f.Close()
 			}
@@ -245,16 +252,16 @@ func (e *Lease) Close() error {
 	return errors.Join(errs...)
 }
 
-func (f *LentFile) startWatch(state func(os.FileInfo) fileState) error {
+func (f *LentFile) startWatch(state func(*os.File) (fileState, error)) error {
 	w, err := os.Open(f.Path)
 	if err != nil {
 		return err
 	}
-	info, err := w.Stat()
+	before, err := state(w)
 	if err != nil {
 		return errors.Join(err, w.Close())
 	}
-	f.watch, f.before = w, state(info)
+	f.watch, f.before = w, before
 	return nil
 }
 
@@ -276,11 +283,11 @@ func (l *Lending) waitClockPast(ctx context.Context, dir string, linked time.Tim
 		if _, err := probe.WriteAt([]byte{0}, 0); err != nil {
 			return err
 		}
-		info, err := probe.Stat()
+		current, err := l.state(probe)
 		if err != nil {
 			return err
 		}
-		if l.state(info).changed.After(linked) {
+		if current.changed.After(linked) {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -296,9 +303,9 @@ func (l *Lending) waitClockPast(ctx context.Context, dir string, linked time.Tim
 }
 
 // changedSinceLent は, 貸し出した後にファイルが書き換えられた可能性があるかを返す. 同じ blob を同時に貸し出すと状態変更時刻が変わるので, その時も true になる.
-func (f *LentFile) changedSinceLent(state func(os.FileInfo) fileState) bool {
-	info, err := f.watch.Stat()
-	return err != nil || state(info) != f.before
+func (f *LentFile) changedSinceLent(state func(*os.File) (fileState, error)) bool {
+	current, err := state(f.watch)
+	return err != nil || current != f.before
 }
 
 // verify は, 共有したファイルを通じて blob が書き換えられていないかを確かめる. 拡張機能が貸し出したファイルを閉じたり置き換えたりしていても確かめられるよう, blob を読む.
