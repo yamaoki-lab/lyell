@@ -12,6 +12,10 @@ import (
 	"github.com/yamaoki-lab/lyell/internal/childcontract"
 )
 
+// 別の呼び出しのハンドルを借りても, ジョブの中からは待てないようにする.
+// context の値は Lyell への RPC をまたいで伝わらないので, 子プロセスで判定する.
+type inJobKey struct{}
+
 func (s *service) RunJob(ctx context.Context, req *connect.Request[pb.RunJobRequest], stream *connect.ServerStream[pb.RunJobResponse]) error {
 	worker, ok := s.ext.(extension.Worker)
 	if !ok {
@@ -19,7 +23,7 @@ func (s *service) RunJob(ctx context.Context, req *connect.Request[pb.RunJobRequ
 	}
 	var mu sync.Mutex
 	finished := false
-	err := worker.RunJob(ctx, extension.JobRequest{
+	err := worker.RunJob(context.WithValue(ctx, inJobKey{}, true), extension.JobRequest{
 		Key: req.Msg.GetKey(), RevisionID: req.Msg.GetRevisionId(), OSNice: int(req.Msg.GetOsNice()), Handle: s.handle(ctx, req.Msg.GetCallId()),
 		Report: func(progress float64, text string) {
 			mu.Lock()
@@ -70,5 +74,8 @@ func (h handle) RetryJob(key []byte) (extension.Job, error) {
 }
 
 func (h handle) WaitJob(ctx context.Context, key []byte) (extension.Job, error) {
+	if ctx.Value(inJobKey{}) != nil {
+		return extension.Job{}, extension.ErrWaitInJob
+	}
 	return jobResult(call(ctx, h.client.WaitJob, &pb.WaitJobRequest{CallId: h.call, Key: key}))
 }

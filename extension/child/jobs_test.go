@@ -26,11 +26,30 @@ import (
 
 type jobExtension struct{ testExtension }
 
+var openHandle = make(chan extension.JobHandle, 1)
+
 const unrelatedRevision = "0190a0b0-c0d0-7000-8000-000000000001"
 
 func (jobExtension) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
 	key := req.Revision.GetContent().GetExtensionData()
 	switch string(key) {
+	case "fail":
+		openHandle <- req.Handle
+		h := req.Handle
+		if _, err := h.Job(key); !errors.Is(err, extension.ErrNoJob) {
+			return extension.OpenResult{}, fmt.Errorf("投入前の Job: %v", err)
+		}
+		if _, err := h.SubmitJob(ctx, extension.JobSpec{Key: key, RevisionID: req.Revision.GetId(), Nice: 3, Cores: 2}); err != nil {
+			return extension.OpenResult{}, err
+		}
+		if _, err := h.WaitJob(ctx, key); err != nil {
+			return extension.OpenResult{}, err
+		}
+		j, err := h.Job(key)
+		if err != nil || string(j.Key) != "fail" || j.State != extension.JobFailed || j.Nice != 3 || j.Cores != 2 || j.Progress != .5 || j.Text != "half" || j.Err == nil || j.Err.Error() != "worker failed" {
+			return extension.OpenResult{}, fmt.Errorf("失敗後の Job: %+v, %v", j, err)
+		}
+		return text("checked")
 	case "stop":
 		os.Exit(1)
 	case "controls":
@@ -76,6 +95,15 @@ func checkJobControls(ctx context.Context, req extension.OpenRequest) error {
 }
 
 func (jobExtension) RunJob(ctx context.Context, req extension.JobRequest) error {
+	if string(req.Key) == "fail" {
+		// 存在しないキーなら, 待機を誤って許してもデッドロックしない.
+		h := <-openHandle
+		if _, err := h.WaitJob(ctx, []byte("missing")); !errors.Is(err, extension.ErrWaitInJob) {
+			return fmt.Errorf("Open のハンドルで WaitJob: %v", err)
+		}
+		req.Report(.5, "half")
+		return errors.New("worker failed")
+	}
 	if string(req.Key) == "crash" {
 		os.Exit(1)
 	}
@@ -105,6 +133,20 @@ func buildTestChild(t *testing.T) string {
 
 func TestChildJobs(t *testing.T) {
 	path := buildTestChild(t)
+
+	t.Run("fail", func(t *testing.T) {
+		f := start(t, server.ChildExtension{Path: path, Args: []string{"serve", name, "jobs"}})
+		f.wantOpen(f.mustCreate("fail"), 200, "checked")
+		client := apiv1alpha1connect.NewJobServiceClient(f.hs.Client(), f.hs.URL)
+		resp, err := client.ListJobs(t.Context(), connect.NewRequest(&pb.ListJobsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs := resp.Msg.GetJobs()
+		if len(jobs) != 1 || jobs[0].GetState() != pb.JobState_JOB_STATE_FAILED || jobs[0].GetReason() != "worker failed" {
+			t.Errorf("ListJobs = %v, want FAILED (worker failed)", jobs)
+		}
+	})
 
 	t.Run("controls", func(t *testing.T) {
 		f := start(t, server.ChildExtension{Path: path, Args: []string{"serve", name, "jobs"}})
