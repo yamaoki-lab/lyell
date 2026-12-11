@@ -395,6 +395,8 @@ func parentsError(pe *itemstore.ParentsError) error {
 }
 
 // parseID は, ハイフン区切りの36文字 (小文字) の ID を読み取る. uuid.Parse は波括弧や urn:uuid: 付きの表記, 大文字の16進数も受け付けるが, API の表記を統一するため, 応答で返す表記 (ID.String) と一致しないものは拒否する.
+//
+// バージョン 7 以外の UUID は拒否しない. そのような ID を持つ item は存在せず, それらに対しては NOT_FOUND が正しい応答であるため. 大文字の拒否は後から緩和できるが, 後から拒否し始めるとクライアントが壊れる.
 func parseID(s string) (itemstore.ID, error) {
 	const reason = apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_ID_MALFORMED
 	if len(s) != 36 {
