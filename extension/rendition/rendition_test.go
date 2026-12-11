@@ -206,6 +206,12 @@ func receive[T any](t *testing.T, c <-chan T) T {
 }
 
 func TestNew_RequiresFunctions(t *testing.T) {
+	if _, err := rendition.New(rendition.App{Key: joinKey, Make: makeJoined}); err == nil {
+		t.Error("Name の無い New() error = nil, want エラー")
+	}
+	if _, err := rendition.New(rendition.App{Name: name, Make: makeJoined}); err == nil {
+		t.Error("Key の無い New() error = nil, want エラー")
+	}
 	if _, err := rendition.New(rendition.App{Name: name, Key: joinKey}); err == nil {
 		t.Error("Make の無い New() error = nil, want エラー")
 	}
@@ -274,7 +280,15 @@ func TestOpen_ReturnsCollection(t *testing.T) {
 			}
 			refs = append(refs, &collectionv1alpha1.Reference{Target: &collectionv1alpha1.Reference_RevisionId{RevisionId: id}})
 		}
-		return req.CreateCollection(ctx, "test.tiles", "", refs)
+		id, err := req.CreateCollection(ctx, "test.tiles", "", refs)
+		if err != nil {
+			return "", err
+		}
+		rev, err := req.Handle.Read(ctx, &apiv1alpha1.LinkTarget{Id: &apiv1alpha1.LinkTarget_RevisionId{RevisionId: id}})
+		if err == nil && rev.GetContent().GetName() != ".collection" {
+			t.Errorf("コレクションの名前 = %q, want .collection", rev.GetContent().GetName())
+		}
+		return id, err
 	}})
 	_, body := f.do("GET", "items/"+f.box()+"/content", "")
 	listing := &collectionv1alpha1.Listing{}
@@ -422,7 +436,14 @@ func TestOpen_JoinsWaitingJob(t *testing.T) {
 				return "", err
 			}
 			for {
-				if job, err := req.Handle.Job(key); err != nil || job.Nice < low {
+				job, err := req.Handle.Job(key)
+				if err != nil {
+					return "", err
+				}
+				if job.Nice < low {
+					if job.Nice != extension.JobAwaited {
+						t.Errorf("合流後の nice 値 = %d, want JobAwaited", job.Nice)
+					}
 					break
 				}
 				select {
