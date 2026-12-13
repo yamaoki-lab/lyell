@@ -43,6 +43,10 @@ func TestMain(m *testing.M) {
 				ext = grandchildExtension{hang: len(os.Args) > 4}
 			case "crashing-parent":
 				os.Exit(crashingParent(os.Args[4:]))
+			case "stubborn":
+				os.Exit(stubborn())
+			case "crashing-server":
+				os.Exit(crashingServer(os.Args[4]))
 			case "recorded-probe":
 				os.Exit(probeRecorded())
 			case "recorded", "recorded-crash":

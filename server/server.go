@@ -26,13 +26,14 @@ import (
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/childextension"
+	"github.com/yamaoki-lab/lyell/internal/childproc"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 	"github.com/yamaoki-lab/lyell/internal/jobqueue"
 )
 
 // Config は, Open に渡す設定. フィールドを追加した時に呼び出し側のコードの変更を不要にするため, 引数を並べずに構造体で受け取る. 指定しなかったフィールドはゼロ値になる.
 type Config struct {
-	// DBPath は, item と revision を記録する SQLite の DB のファイル. 存在しなければ作成する.
+	// DBPath は, item と revision を記録する SQLite の DB ファイル. 存在しなければ作成する. 実行中の子プロセスの記録も, 隣のディレクトリ (DBPath + "-children") に置く.
 	DBPath string
 	// BlobDir は, blob を保存するディレクトリ.
 	BlobDir string
@@ -58,9 +59,10 @@ type Server struct {
 	jobs       *jobqueue.Queue
 	lending    *blobstore.Lending
 	children   []*childextension.Proxy
+	ledger     *childproc.Ledger
 }
 
-// Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
+// Open は, DB と blob の保存先を開く. DB の schema version が古ければ, 最新の schema version まで上げる. blob の保存先に中断した書き込みの古い一時ファイルが残っていれば消す (blobstore.LocalStore.RemoveStaleTemp). 落ちた Lyell が残した拡張機能の子プロセスがあれば, 止める. 最後に, 購読する拡張機能 (extension.Subscriber) にリーダを渡す.
 func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.BlobDir == "" {
 		return nil, errors.New("blob の保存先 (BlobDir) が指定されていない")
@@ -69,10 +71,16 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	children, registrations := childExtensions(cfg.ChildExtensions, log)
+	ledgerDir := cfg.DBPath + "-children"
+	ledger := childproc.NewLedger(ledgerDir)
+	children, registrations := childExtensions(cfg.ChildExtensions, ledger, log)
 	extensions, err := registerExtensions(slices.Concat(cfg.Extensions, registrations))
 	if err != nil {
 		return nil, err
+	}
+	// 残った子プロセスは, 新しく起動する子プロセスと同じファイルを使っていることがある.
+	if err := childproc.StopLeftovers(ledgerDir); err != nil {
+		log.WarnContext(ctx, "落ちた Lyell が残した子プロセスの後片付けに失敗した", "err", err)
 	}
 	local := blobstore.NewLocalStore(cfg.BlobDir)
 	// 落ちた Put が残した書きかけの一時ファイルを消す. 消せなくても blob の読み書きには影響しないので, 記録して続ける.
@@ -94,7 +102,7 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	jobs := jobqueue.New(jobqueue.Config{Cores: cfg.JobCores, Logger: log})
 	service := &itemService{items: items, blobs: blobs, log: log, extensions: extensions, jobs: jobs, lending: lending}
-	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending, children: children}
+	s := &Server{items: items, blobs: blobs, log: log, extensions: extensions, service: service, signal: signal, loans: &loans{}, jobs: jobs, lending: lending, children: children, ledger: ledger}
 	// 拡張機能は, 渡されたリーダをすぐに使うことがある.
 	subscribe(slices.Concat(cfg.Extensions, registrations), service, signal, s.loans)
 	return s, nil
@@ -127,7 +135,7 @@ func (s *Server) Close() error {
 	for _, child := range s.children {
 		_ = child.Close()
 	}
-	return errors.Join(s.lending.Close(), s.items.Close())
+	return errors.Join(s.ledger.Close(), s.lending.Close(), s.items.Close())
 }
 
 // anonymous は, 認証を経ない経路からの記録の author.
