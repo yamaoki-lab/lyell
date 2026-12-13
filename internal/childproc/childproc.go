@@ -33,6 +33,10 @@ type Command struct {
 	Env []string
 	// Output は, 標準出力と標準エラー出力の1行ごとに, 1つの goroutine から呼ばれる. nil なら捨てる.
 	Output func(line string)
+	// Ledger は, 動いている間の子プロセスを記録する. nil なら記録しない.
+	Ledger *Ledger
+	// Unrecorded は, 子プロセスを記録できなかった時に呼ばれる. 子プロセスはそのまま動かす. nil なら無視する.
+	Unrecorded func(error)
 }
 
 // Conns は, 親子の間の2本の接続. 双方が同時にサーバとクライアントになれるよう, 向きごとに分ける.
@@ -78,7 +82,7 @@ func Start(command Command) (*Process, error) {
 	}
 	p := &Process{Conns: ours, done: make(chan struct{})}
 	started := make(chan error)
-	go p.run(cmd, output, command.Output, started)
+	go p.run(cmd, output, command, started)
 	if err := <-started; err != nil {
 		return nil, errors.Join(err, ours.Close(), output.Close())
 	}
@@ -86,7 +90,7 @@ func Start(command Command) (*Process, error) {
 }
 
 // run は, 子プロセスを起動し, 終わるまで待つ.
-func (p *Process) run(cmd *exec.Cmd, output *os.File, line func(string), started chan<- error) {
+func (p *Process) run(cmd *exec.Cmd, output *os.File, command Command, started chan<- error) {
 	// Linux の Pdeathsig は, 起動したスレッドが終わった時に届くので, 子プロセスが終わるまで同じスレッドを維持する.
 	defer lockThread()()
 	if err := cmd.Start(); err != nil {
@@ -95,20 +99,37 @@ func (p *Process) run(cmd *exec.Cmd, output *os.File, line func(string), started
 	}
 	var once sync.Once
 	p.stop = func() { once.Do(func() { killGroup(cmd.Process.Pid) }) }
+	forget := command.record(cmd.Process.Pid)
 	started <- nil
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		readLines(output, line)
+		readLines(output, command.Output)
 	}()
 	p.err = cmd.Wait()
 	// 子プロセスが自分で終わっても, 孫プロセスを残さない.
 	p.stop()
+	forget()
 	_ = output.SetReadDeadline(time.Now().Add(outputDelay))
 	<-read
 	_ = output.Close()
 	_ = p.Conns.Close()
 	close(p.done)
+}
+
+// record は, 子プロセスを Ledger に記録し, 記録を消す関数を返す.
+func (c Command) record(pid int) (forget func()) {
+	if c.Ledger == nil {
+		return func() {}
+	}
+	forget, err := c.Ledger.add(pid)
+	if err != nil {
+		if c.Unrecorded != nil {
+			c.Unrecorded(err)
+		}
+		return func() {}
+	}
+	return forget
 }
 
 func readLines(output *os.File, line func(string)) {
