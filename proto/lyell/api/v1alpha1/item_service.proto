@@ -11,6 +11,8 @@ option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1al
 // ItemService は, item と revision の作成および取得を行う.
 //
 // 中身のバイト列 (blob) は, この RPC とは別に, 通常の HTTP で /lyell/api/v1alpha1/blobs/sha256/<hex> に対して保存および取得する. RPC では blob の SHA-256 と, 拡張機能が検査する revision のデータを受け渡す.
+//
+// FAILED_PRECONDITION の詳細情報は PreconditionViolationType を, INVALID_ARGUMENT の詳細情報は FieldViolationReason を参照.
 service ItemService {
   // CreateItem は, asset または拡張機能の item を最初の revision と共に作成する. 最初の revision にも親以外のリンクを指定できる.
   // blob_sha256 を指定した際に blob が存在しなければ, FAILED_PRECONDITION を返す.

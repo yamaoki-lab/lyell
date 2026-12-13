@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"connectrpc.com/connect"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -35,14 +36,17 @@ func (s *itemService) extension(name string) (extension.Extension, error) {
 	if ext, ok := s.extensions[name]; ok {
 		return ext, nil
 	}
-	return nil, failedPrecondition("EXTENSION_NOT_REGISTERED", name, fmt.Errorf("拡張機能 %q は登録されていません", name))
+	return nil, failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_EXTENSION_NOT_REGISTERED, name, fmt.Errorf("拡張機能 %q は登録されていません", name))
 }
 
+// violationPrefix は, PreconditionViolationType の値の名前の接頭辞. reasonPrefix と同じく, 詳細情報の type にはこの接頭辞を除いた名前を設定する.
+const violationPrefix = "PRECONDITION_VIOLATION_TYPE_"
+
 // failedPrecondition は, 1 つの violation を持つ PreconditionFailure を付与した FAILED_PRECONDITION を返す.
-func failedPrecondition(violation, subject string, cause error) error {
+func failedPrecondition(violation apiv1alpha1.PreconditionViolationType, subject string, cause error) error {
 	err := connect.NewError(connect.CodeFailedPrecondition, cause)
 	detail, detailErr := connect.NewErrorDetail(&errdetails.PreconditionFailure{
-		Violations: []*errdetails.PreconditionFailure_Violation{{Type: violation, Subject: subject, Description: cause.Error()}},
+		Violations: []*errdetails.PreconditionFailure_Violation{{Type: strings.TrimPrefix(violation.String(), violationPrefix), Subject: subject, Description: cause.Error()}},
 	})
 	if detailErr == nil {
 		err.AddDetail(detail)

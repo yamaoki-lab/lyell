@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package lyell.api.v1alpha1;
+
+option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1;apiv1alpha1";
+
+// PreconditionViolationType は, FAILED_PRECONDITION を返す時の, 満たされていない前提の種類.
+// FAILED_PRECONDITION には詳細情報として google.rpc.PreconditionFailure (AIP-193) を付与する. violations の type は値の名前から接頭辞 PRECONDITION_VIOLATION_TYPE_ を除いたもの (例: BLOB_NOT_FOUND), subject は各値の説明にある対象, description は日本語の説明.
+// クライアントは type で種類を判別し, subject を使って前提を満たしてから, 同じリクエストを送り直せる.
+enum PreconditionViolationType {
+  // PRECONDITION_VIOLATION_TYPE_UNSPECIFIED は使用しない.
+  PRECONDITION_VIOLATION_TYPE_UNSPECIFIED = 0;
+  // PRECONDITION_VIOLATION_TYPE_EXTENSION_NOT_REGISTERED は, 拡張機能がこの Lyell に登録されていないこと. subject は拡張機能の名前.
+  PRECONDITION_VIOLATION_TYPE_EXTENSION_NOT_REGISTERED = 1;
+  // PRECONDITION_VIOLATION_TYPE_EXTENSION_ENVIRONMENT_UNMET は, このマシンの環境が拡張機能の要件を満たしていないこと. 中身を開く時 (HTTP の revisions/<id>/content と items/<id>/content) にだけ返す. subject は拡張機能の名前.
+  PRECONDITION_VIOLATION_TYPE_EXTENSION_ENVIRONMENT_UNMET = 2;
+  // PRECONDITION_VIOLATION_TYPE_EXTENSION_INPUT_MISSING は, 拡張機能が中身を用意するための入力がこのマシンにないこと. 中身を開く時にだけ返す. subject は拡張機能の名前.
+  PRECONDITION_VIOLATION_TYPE_EXTENSION_INPUT_MISSING = 3;
+  // PRECONDITION_VIOLATION_TYPE_BLOB_NOT_FOUND は, 記録しようとした blob がこのマシンにないこと. 先に blob を保存する. subject は blob の SHA-256 (blob_sha256 と同じ表記).
+  PRECONDITION_VIOLATION_TYPE_BLOB_NOT_FOUND = 4;
+  // PRECONDITION_VIOLATION_TYPE_REVISION_THINNED は, 値を引き継ぐ元の revision (expected_head) が間引かれていること. content のすべてのフィールドと links を指定すれば記録できる. subject は revision の ID.
+  PRECONDITION_VIOLATION_TYPE_REVISION_THINNED = 5;
+}

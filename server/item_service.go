@@ -288,7 +288,7 @@ func (s *itemService) expectedHeadRevision(ctx context.Context, itemID, from ite
 	if item.Head != from {
 		return itemstore.Revision{}, s.connectError(ctx, &itemstore.NotFastForwardError{ItemID: itemID, From: from, Head: item.Head})
 	}
-	return itemstore.Revision{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("expected_head の revision %s は間引かれているため, 変更しないフィールドを引き継げません", from))
+	return itemstore.Revision{}, failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_REVISION_THINNED, from.String(), fmt.Errorf("expected_head の revision %s は間引かれているため, 変更しないフィールドを引き継げません", from))
 }
 
 // newContent は, API から記録する revision の中身を作成する. 時刻と author はサーバが決め, 呼び出し側には指定させない. 引数 body には, 前の revision の body (最初の revision では nil) を渡す. itemstore が列に写すフィールドを上書きし, この Lyell が知らないフィールドを含む他のフィールドは残すので, 新しい Lyell が書いた revision の上に古い Lyell がコミットしても, 新しいフィールドは失われない.
@@ -300,8 +300,10 @@ func newContent(ctx context.Context, sum blobstore.Sum, body []byte) itemstore.C
 // connectError は, itemstore のエラーを Connect のエラーコードに対応させる. 呼び出し側の誤りはメッセージをそのまま返す. それ以外は内部エラーとして記録し, 詳細 (DB のパス等) を外に出さない.
 func (s *itemService) connectError(ctx context.Context, err error) error {
 	var (
-		nff *itemstore.NotFastForwardError
-		pe  *itemstore.ParentsError
+		nff     *itemstore.NotFastForwardError
+		pe      *itemstore.ParentsError
+		noLinks *itemstore.LinksUnavailableError
+		noBlob  *itemstore.BlobNotFoundError
 	)
 	switch {
 	case errors.As(err, &pe):
@@ -319,14 +321,14 @@ func (s *itemService) connectError(ctx context.Context, err error) error {
 		return invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_MALFORMED, err))
 	case errors.Is(err, itemstore.ErrExtensionDataTooLarge):
 		return invalidArgument("content.extension_data", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE, err))
-	case errors.Is(err, itemstore.ErrLinksUnavailable):
-		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.As(err, &noLinks):
+		return failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_REVISION_THINNED, noLinks.Revision.String(), err)
 	case errors.Is(err, itemstore.ErrInvalid):
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, itemstore.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
-	case errors.Is(err, itemstore.ErrBlobNotFound):
-		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.As(err, &noBlob):
+		return failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_BLOB_NOT_FOUND, noBlob.Sum.String(), err)
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, err)
 	case errors.Is(err, context.DeadlineExceeded):
