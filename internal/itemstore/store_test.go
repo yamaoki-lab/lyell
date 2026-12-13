@@ -94,6 +94,7 @@ func TestOpen_EveryReadConnectionHasPragmas(t *testing.T) {
 
 	// 接続を返さずに複数取り出して, database/sql に新しい接続を作らせる. 最初の1本だけに設定が効いている, という誤りを見つけるため.
 	const n = 3
+	s.read.SetMaxOpenConns(n) // 既定の上限は GOMAXPROCS なので, コアが少ないと 3 本目を待ち続ける.
 	for i := range n {
 		conn, err := s.read.Conn(ctx)
 		if err != nil {
