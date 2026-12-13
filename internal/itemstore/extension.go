@@ -15,16 +15,22 @@ const maxExtensionNameLen = 128
 // maxExtensionDataLen は, revision の body の extension_data の上限 (バイト). それより大きい中身は, blob を持つ別の item にして入力へのリンクで参照する. 上限は後から互換性を壊さずに引き上げられるが, 引き下げられないので, 小さく始める.
 const maxExtensionDataLen = 16 << 10
 
+// ErrExtensionName は, 拡張機能の名前の長さか形式が不正な時のエラー. errors.Is(err, ErrInvalid) も真になる.
+var ErrExtensionName = fmt.Errorf("%w: 拡張機能の名前が不正です", ErrInvalid)
+
+// ErrExtensionDataTooLarge は, extension_data が上限を超える時のエラー. errors.Is(err, ErrInvalid) も真になる.
+var ErrExtensionDataTooLarge = fmt.Errorf("%w: 拡張機能のデータが大きすぎます", ErrInvalid)
+
 // extensionNamePattern は, 拡張機能の名前の形式. Protobuf のパッケージ名に倣い, "." で区切った2つ以上の部分からなり, 各部分は英小文字で始まり英小文字, 数字, "_" だけを含む (lyell.collection 等). 名前が衝突しないよう, 最初の部分には所有者の名前を置く. バージョンは名前に含めず, 必要なら拡張機能が自身のデータに持つ.
 var extensionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
 // ValidateExtensionName は, 拡張機能名の長さと形式を検証する.
 func ValidateExtensionName(name string) error {
 	if len(name) > maxExtensionNameLen {
-		return fmt.Errorf("%w: 拡張機能の名前が %d バイトです (%d バイト以下である必要があります)", ErrInvalid, len(name), maxExtensionNameLen)
+		return fmt.Errorf("%w: %d バイトです (%d バイト以下である必要があります)", ErrExtensionName, len(name), maxExtensionNameLen)
 	}
 	if !extensionNamePattern.MatchString(name) {
-		return fmt.Errorf("%w: 拡張機能の名前 %q の形式が不正です (lyell.collection のように, 英小文字で始まり英小文字, 数字, _ だけを含む部分を . で2つ以上つなげます)", ErrInvalid, name)
+		return fmt.Errorf("%w: %q (lyell.collection のように, 英小文字で始まり英小文字, 数字, _ だけを含む部分を . で 2 つ以上つなげた形式にしてください)", ErrExtensionName, name)
 	}
 	return nil
 }
@@ -53,7 +59,7 @@ func validateContentForKind(kind Kind, c Content, requireBlob bool) error {
 			return fmt.Errorf("%w: %s の item の revision は blob を持てません", ErrInvalid, kind)
 		}
 		if len(data) > maxExtensionDataLen {
-			return fmt.Errorf("%w: 拡張機能のデータが %d バイトです (%d バイト以下である必要があります)", ErrInvalid, len(data), maxExtensionDataLen)
+			return fmt.Errorf("%w: %d バイトです (%d バイト以下である必要があります)", ErrExtensionDataTooLarge, len(data), maxExtensionDataLen)
 		}
 		return nil
 	}

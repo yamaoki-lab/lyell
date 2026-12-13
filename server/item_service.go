@@ -315,6 +315,10 @@ func (s *itemService) connectError(ctx context.Context, err error) error {
 		return ce
 	case errors.Is(err, itemstore.ErrUnchanged):
 		return invalidArgument("content", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_REVISION_UNCHANGED, err))
+	case errors.Is(err, itemstore.ErrExtensionName):
+		return invalidArgument("extension", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_MALFORMED, err))
+	case errors.Is(err, itemstore.ErrExtensionDataTooLarge):
+		return invalidArgument("content.extension_data", reject(apiv1alpha1.FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE, err))
 	case errors.Is(err, itemstore.ErrLinksUnavailable):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, itemstore.ErrInvalid):

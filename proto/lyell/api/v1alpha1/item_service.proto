@@ -163,7 +163,7 @@ message NameSuggestion {
   string name = 1;
 }
 
-// FieldViolationReason は, ItemService が INVALID_ARGUMENT を返す時の拒否理由.
+// FieldViolationReason は, ItemService と JobService が INVALID_ARGUMENT を返す時の拒否理由.
 // INVALID_ARGUMENT には詳細情報として google.rpc.BadRequest (AIP-193) を付与する. field_violations の field はリクエスト内のフィールドのパス (例: content.blob_sha256, parents[1]. 添字は0から数える), reason は値の名前から接頭辞 FIELD_VIOLATION_REASON_ を除いたもの (例: ID_MALFORMED), description は日本語の説明.
 // クライアントは reason で理由を判別し, 独自のメッセージを表示できる.
 enum FieldViolationReason {
@@ -252,4 +252,8 @@ enum FieldViolationReason {
   FIELD_VIOLATION_REASON_LINKS_TOO_MANY = 40;
   // FIELD_VIOLATION_REASON_LINK_SELF_ITEM は, 自身の item にリンクしていること. field は links.links[i].target.item_id.
   FIELD_VIOLATION_REASON_LINK_SELF_ITEM = 41;
+  // FIELD_VIOLATION_REASON_EXTENSION_MALFORMED は, 拡張機能の名前が, 英小文字で始まり英小文字, 数字, _ だけを含む部分を . で 2 つ以上つないだ形 (例: lyell.collection) ではないか, 128 バイトを超えること. field は extension.
+  FIELD_VIOLATION_REASON_EXTENSION_MALFORMED = 42;
+  // FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE は, extension_data が上限 (現在は 16 KiB) を超えること. field は content.extension_data.
+  FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE = 43;
 }

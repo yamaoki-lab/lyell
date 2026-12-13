@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// FieldViolationReason は, ItemService が INVALID_ARGUMENT を返す時の拒否理由.
+// FieldViolationReason は, ItemService と JobService が INVALID_ARGUMENT を返す時の拒否理由.
 // INVALID_ARGUMENT には詳細情報として google.rpc.BadRequest (AIP-193) を付与する. field_violations の field はリクエスト内のフィールドのパス (例: content.blob_sha256, parents[1]. 添字は0から数える), reason は値の名前から接頭辞 FIELD_VIOLATION_REASON_ を除いたもの (例: ID_MALFORMED), description は日本語の説明.
 // クライアントは reason で理由を判別し, 独自のメッセージを表示できる.
 type FieldViolationReason int32
@@ -110,6 +110,10 @@ const (
 	FieldViolationReason_FIELD_VIOLATION_REASON_LINKS_TOO_MANY FieldViolationReason = 40
 	// FIELD_VIOLATION_REASON_LINK_SELF_ITEM は, 自身の item にリンクしていること. field は links.links[i].target.item_id.
 	FieldViolationReason_FIELD_VIOLATION_REASON_LINK_SELF_ITEM FieldViolationReason = 41
+	// FIELD_VIOLATION_REASON_EXTENSION_MALFORMED は, 拡張機能の名前が, 英小文字で始まり英小文字, 数字, _ だけを含む部分を . で 2 つ以上つないだ形 (例: lyell.collection) ではないか, 128 バイトを超えること. field は extension.
+	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_MALFORMED FieldViolationReason = 42
+	// FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE は, extension_data が上限 (現在は 16 KiB) を超えること. field は content.extension_data.
+	FieldViolationReason_FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE FieldViolationReason = 43
 )
 
 // Enum value maps for FieldViolationReason.
@@ -156,6 +160,8 @@ var (
 		39: "FIELD_VIOLATION_REASON_LINK_DUPLICATE",
 		40: "FIELD_VIOLATION_REASON_LINKS_TOO_MANY",
 		41: "FIELD_VIOLATION_REASON_LINK_SELF_ITEM",
+		42: "FIELD_VIOLATION_REASON_EXTENSION_MALFORMED",
+		43: "FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE",
 	}
 	FieldViolationReason_value = map[string]int32{
 		"FIELD_VIOLATION_REASON_UNSPECIFIED":                   0,
@@ -199,6 +205,8 @@ var (
 		"FIELD_VIOLATION_REASON_LINK_DUPLICATE":                39,
 		"FIELD_VIOLATION_REASON_LINKS_TOO_MANY":                40,
 		"FIELD_VIOLATION_REASON_LINK_SELF_ITEM":                41,
+		"FIELD_VIOLATION_REASON_EXTENSION_MALFORMED":           42,
+		"FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE":      43,
 	}
 )
 
@@ -1035,7 +1043,7 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"\tHeadMoved\x12!\n" +
 	"\fcurrent_head\x18\x01 \x01(\tR\vcurrentHead\"$\n" +
 	"\x0eNameSuggestion\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xe3\x0f\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\xc8\x10\n" +
 	"\x14FieldViolationReason\x12&\n" +
 	"\"FIELD_VIOLATION_REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#FIELD_VIOLATION_REASON_ID_MALFORMED\x10\x01\x120\n" +
@@ -1078,7 +1086,9 @@ const file_lyell_api_v1alpha1_item_service_proto_rawDesc = "" +
 	"(FIELD_VIOLATION_REASON_LINK_TYPE_INVALID\x10&\x12)\n" +
 	"%FIELD_VIOLATION_REASON_LINK_DUPLICATE\x10'\x12)\n" +
 	"%FIELD_VIOLATION_REASON_LINKS_TOO_MANY\x10(\x12)\n" +
-	"%FIELD_VIOLATION_REASON_LINK_SELF_ITEM\x10)\"\x04\b\x05\x10\x05*'FIELD_VIOLATION_REASON_KIND_UNSUPPORTED2\xf0\x03\n" +
+	"%FIELD_VIOLATION_REASON_LINK_SELF_ITEM\x10)\x12.\n" +
+	"*FIELD_VIOLATION_REASON_EXTENSION_MALFORMED\x10*\x123\n" +
+	"/FIELD_VIOLATION_REASON_EXTENSION_DATA_TOO_LARGE\x10+\"\x04\b\x05\x10\x05*'FIELD_VIOLATION_REASON_KIND_UNSUPPORTED2\xf0\x03\n" +
 	"\vItemService\x12[\n" +
 	"\n" +
 	"CreateItem\x12%.lyell.api.v1alpha1.CreateItemRequest\x1a&.lyell.api.v1alpha1.CreateItemResponse\x12W\n" +
