@@ -70,6 +70,7 @@ func (b *base) RunJob(ctx context.Context, req extension.JobRequest) error {
 	if err != nil {
 		return fmt.Errorf("ボックスを読み取れません: %w", err)
 	}
+	defer b.jobs.start(req.Key, rev)()
 	box := Box{Revision: rev, Handle: req.Handle}
 	// キーの計算で読んだ head はこのハンドルで固定されるので, Make もキーと同じ入力を読む.
 	key, err := b.app.Key(ctx, box)
