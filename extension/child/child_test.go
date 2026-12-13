@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 				ext = jobExtension{}
 			case "borrow":
 				ext = borrowingExtension{result: os.Args[4]}
+			case "grandchild":
+				ext = grandchildExtension{hang: len(os.Args) > 4}
+			case "crashing-parent":
+				os.Exit(crashingParent(os.Args[4:]))
 			case "recorded-probe":
 				os.Exit(probeRecorded())
 			case "recorded", "recorded-crash":

@@ -16,4 +16,10 @@ func attributes() *syscall.SysProcAttr { return nil }
 
 func lockThread() (unlock func()) { return func() {} }
 
+// EndGroupOnSignal は, この OS では何もしない.
+func EndGroupOnSignal() {}
+
+// EndGroup は, この OS では何もしない.
+func EndGroup() {}
+
 func killGroup(int) {}
