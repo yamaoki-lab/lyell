@@ -168,3 +168,16 @@ func TestServer_StartsChild(t *testing.T) {
 		}
 	})
 }
+
+func TestChildEnvironment(t *testing.T) {
+	t.Setenv("LYELL_PARENT", "private")
+	ext := self()
+	ext.Env = []string{"LYELL_CHILD=only"}
+	f := start(t, ext)
+	if got := f.wantOpen(f.mustCreate("env"), 200, "LYELL_CHILD=only"); got != "LYELL_CHILD=only" {
+		t.Errorf("子プロセスの環境変数 = %q", got)
+	}
+	if _, err := f.create("environment-unmet"); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("Validate が EnvironmentUnmet を返した時の CreateItem = %v", err)
+	}
+}
