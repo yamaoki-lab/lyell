@@ -27,13 +27,15 @@ import (
 	"github.com/yamaoki-lab/lyell/internal/childproc"
 )
 
-// Serve は, 名前 name の拡張機能 ext を, このプロセスを起動した Lyell に提供する. Lyell との接続が切れると戻るので, 呼び出し側はすぐにプロセスを終える.
+// Serve は, 名前 name の拡張機能 ext を, このプロセスを起動した Lyell に提供する. Lyell との接続が切れるか, SIGTERM を受けると, 起動した孫プロセスを残さないよう, プロセスグループごと強制終了するので, Serve は戻らず, defer も実行されない.
+// このプロセスがグループのリーダでない時 (Lyell 以外が起動した時等) は, 関係の無いプロセスを止めないよう, グループには何もせずに戻る. 呼び出し側は, すぐにプロセスを終える.
 func Serve(name string, ext extension.Extension) error {
 	conns, err := childproc.Inherit()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conns.Close() }()
+	childproc.EndGroupOnSignal()
 	mux := http.NewServeMux()
 	client := childproc.NewClient(conns.Call, 0, 0, nil)
 	handles := childprocessv1alpha1connect.NewHandleServiceClient(client, childcontract.BaseURL)
@@ -47,6 +49,7 @@ func Serve(name string, ext extension.Extension) error {
 		mux.Handle(childprocessv1alpha1connect.NewWorkerServiceHandler(s))
 	}
 	childproc.ServeHTTP(conns.Serve, mux)
+	childproc.EndGroup()
 	return nil
 }
 

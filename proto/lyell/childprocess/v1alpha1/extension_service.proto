@@ -9,6 +9,10 @@ option go_package = "github.com/yamaoki-lab/lyell/gen/lyell/childprocess/v1alpha
 
 // ExtensionService は, 拡張機能の子プロセスが Lyell に提供する. 各メソッドの意味は, Go のパッケージ extension のインタフェースと同じ.
 // 拡張機能が返したエラーは応答の failure で伝える. RPC のエラーは, 子プロセスが応答しないものとして扱う.
+//
+// Lyell は, 子プロセスを, それをリーダとするプロセスグループで起動し, 止める時はグループごと強制終了する. Lyell が異常終了すると, それができないので, 子プロセスは次のことを守る.
+//   - Lyell との接続が切れたら, 自身のグループごと強制終了する. 起動したプロセスを残さないためである. 自身がリーダでなければ, グループには何もせず, 自身だけが終わる.
+//   - Linux では, Lyell が終了した時に SIGTERM も届く. 無視せず, 処理する場合は同様にグループごと強制終了する. 処理しなければ, 子プロセスだけが終わり, 起動したプロセスが残ることがある.
 service ExtensionService {
   // Handshake は, 起動した直後に 1 回呼び, 契約の番号と拡張機能の名前が一致することを確かめる.
   rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
