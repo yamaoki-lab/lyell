@@ -7,6 +7,17 @@
 // このマシンの記録が, 別のマシンから転送された出力を指していれば, その出力を使う.
 //
 // 記録と出力は削除しない. 待っている Open が全て終わっても, 次に開く時に使えるよう, ジョブは続ける.
+//
+// # 入力の変更
+//
+// ベースは, このマシンに記録された revision を読み (extension.Subscriber), リンクの連鎖を辿ってその item に到達するボックスと, 変更されたボックス自身について, 次のことをする. この拡張機能が作った item の revision は無視する.
+//
+//   - 変更でキーが変わったボックスの, 前のキーのジョブが実行中なら, App の Outdated が false を返さない限りキャンセルする. そのジョブを待っていた Open は, 新しいキーのジョブを待ち直す.
+//   - App の Prepare が true を返せば, 開かれる前に, 空いている時に実行するジョブで出力を作る.
+//
+// 既定では, 前もって出力を作ることはしない. 同じ item が続けて変更されると, 最後の変更だけを扱うことがある.
+// 投入したジョブの完了を待たずに, 処理を終えたと報告する. ジョブは再起動で失われるが, 開く時に作れるため. 同じ理由で, 入力がこのマシンに無い等で失敗したボックスは, 試し直さずに飛ばす.
+// 子プロセスで動かす時は, server.ChildExtension の SubscribeRecorded を設定しなければ, 何もしない.
 package rendition
 
 import (
@@ -32,13 +43,17 @@ type App struct {
 	Name string
 	// Validate は, ボックスの新しい revision を検査する. nil なら全て受け入れる.
 	Validate func(context.Context, extension.ValidateRequest) error
-	// Key は, ボックスが必要とする出力を表す, 1 バイト以上 1024 バイト以下のキーを返す. 出力を左右するもの (読み取る item の head, 生成のパラメータ等) を全て反映する. Open とジョブの両方で呼ばれる.
+	// Key は, ボックスが必要とする出力を表す, 1 バイト以上 1024 バイト以下のキーを返す. 出力を左右するもの (読み取る item の head, 生成のパラメータ等) を全て反映する. Open, ジョブ, 入力の変更の処理のそれぞれで呼ばれる.
 	// 出力はそれを作ったボックスに属するので, ボックスの間で共有しないよう, ボックスの item の ID も含める.
 	Key func(context.Context, Box) ([]byte, error)
 	// CanMake は, このマシンで出力を生成できなければ, その理由を *extension.UnavailableError で返す. 待たせずに答えるため, ジョブを投入する前に呼ばれる. nil なら, 常に生成できるとみなす.
 	CanMake func(context.Context, Box) error
 	// SameJob は, 同じキーの終わっていないジョブが, 今必要な処理と同じかを返す. 同じでなければキャンセルして投入し直す. nil なら, 常に同じとみなす.
 	SameJob func(Box, extension.Job) bool
+	// Prepare は, 入力かボックスが変わった時に, 開かれる前に出力を作っておくかを返す. 出力が既にあるかは確かめなくてよい. 次の revision を待たせるので, すぐに戻ること. nil なら, 作らない.
+	Prepare func(context.Context, Box) bool
+	// Outdated は, ジョブの実行中にキーが変わった時に, そのジョブの出力が不要になったかを返す. 不要ならキャンセルする. Box は, 今の head のもの. nil なら, 常に不要とみなす.
+	Outdated func(Box, extension.Job) bool
 	// Make は, 出力を生成し, 開いた時に返す出力の revision の ID を返す. *extension.UnavailableError を返すと, ジョブは失敗ではなく, このマシンでは実行できない状態になる.
 	Make func(context.Context, MakeRequest) (revisionID string, err error)
 	// Cores は, Make が使うと見込まれるコア数. 1 未満なら 1.
@@ -53,7 +68,10 @@ func New(app App) (extension.Registration, error) {
 	return extension.Registration{Name: app.Name, Extension: &base{app: app}}, nil
 }
 
-type base struct{ app App }
+type base struct {
+	app  App
+	jobs tracker
+}
 
 func (b *base) Validate(ctx context.Context, req extension.ValidateRequest) error {
 	if b.app.Validate == nil {
@@ -84,7 +102,9 @@ func (b *base) Open(ctx context.Context, req extension.OpenRequest) (extension.O
 				return extension.OpenResult{}, inputMissing(err)
 			}
 		}
+		replaced := b.jobs.wait(key)
 		job, err := b.wait(ctx, box, key)
+		next := replaced()
 		if err != nil {
 			return extension.OpenResult{}, err
 		}
@@ -96,6 +116,8 @@ func (b *base) Open(ctx context.Context, req extension.OpenRequest) (extension.O
 			key = changed.key
 		case job.State == extension.JobBlocked:
 			return extension.OpenResult{}, job.Err
+		case job.State == extension.JobCanceled && next != nil:
+			key = next
 		case job.State == extension.JobCanceled:
 			return extension.OpenResult{}, errors.New("レンディションのジョブがキャンセルされました")
 		default:
@@ -126,9 +148,7 @@ func (b *base) wait(ctx context.Context, box Box, key []byte) (extension.Job, er
 		pending = false
 	}
 	if !pending {
-		_, err = box.Handle.SubmitJob(ctx, extension.JobSpec{
-			Key: key, RevisionID: box.Revision.GetId(), Nice: extension.JobAwaited, Cores: b.app.Cores, Text: box.Revision.GetContent().GetName(),
-		})
+		_, err = box.Handle.SubmitJob(ctx, b.jobSpec(box, key, extension.JobAwaited))
 	} else if job.Nice > extension.JobAwaited {
 		_, err = box.Handle.SetJobNice(key, extension.JobAwaited)
 	}
@@ -140,6 +160,10 @@ func (b *base) wait(ctx context.Context, box Box, key []byte) (extension.Job, er
 		_, _ = box.Handle.RetryJob(key)
 	}
 	return box.Handle.WaitJob(ctx, key)
+}
+
+func (b *base) jobSpec(box Box, key []byte, nice int) extension.JobSpec {
+	return extension.JobSpec{Key: key, RevisionID: box.Revision.GetId(), Nice: nice, Cores: b.app.Cores, Text: box.Revision.GetContent().GetName()}
 }
 
 // findOutput は, key の記録が指す出力の revision の ID を返す. 記録が無いか, 出力がこのマシンに無ければ空を返す.
