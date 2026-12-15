@@ -22,6 +22,12 @@ import (
 // TestMain は, このテスト自身を子プロセスとしても使う.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "child-") {
+		switch os.Args[1] {
+		case "child-stubborn":
+			os.Exit(childStubborn())
+		case "child-ledger-parent":
+			os.Exit(childLedgerParent(os.Args[2]))
+		}
 		os.Exit(child(os.Args[1]))
 	}
 	os.Exit(m.Run())
