@@ -36,7 +36,7 @@ func TestFileLifetime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, end := context.WithCancel(t.Context())
 		defer end()
-		h := handle{ctx: ctx, files: ctx, client: fileClient{path: path}}
+		h := (&service{handles: fileClient{path: path}}).handle(ctx, "call")
 		lent, err := h.LendBlob(ctx, "input")
 		if err != nil {
 			t.Fatal(err)
