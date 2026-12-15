@@ -29,7 +29,7 @@ type ChildExtension struct {
 	Args []string
 	// Env は, 子プロセスに渡す環境変数の全て ("名前=値"). このプロセスの環境変数は引き継がない.
 	Env []string
-	// Start が nil でなければ, Path を起動する代わりに呼ぶ. OS の仕組み (macOS の XPC 等) で子プロセスに接続するプロダクトが使う. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
+	// Start が nil でなければ, Path を起動する代わりに呼ぶ. OS の仕組み (macOS の XPC 等) で子プロセスに接続するプロダクトが使う. この子プロセスは, Lyell が落ちた後に Open が止める対象にならない. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
 	Start func(output func(line string)) (ChildProcess, error)
 }
 
@@ -47,11 +47,13 @@ func (p ownedProcess) Conns() (serve, call net.Conn) {
 	return p.Process.Conns.Serve, p.Process.Conns.Call
 }
 
-func childExtensions(declared []ChildExtension, log *slog.Logger) ([]*childextension.Proxy, []extension.Registration) {
+func childExtensions(declared []ChildExtension, ledger *childproc.Ledger, log *slog.Logger) ([]*childextension.Proxy, []extension.Registration) {
 	var proxies []*childextension.Proxy
 	var registrations []extension.Registration
 	for _, d := range declared {
-		proxy := childextension.New(childConfig(d, log))
+		cfg := childConfig(d, log)
+		cfg.Start = func(output func(string)) (childextension.Process, error) { return startChild(d, ledger, log, output) }
+		proxy := childextension.New(cfg)
 		proxies = append(proxies, proxy)
 		registrations = append(registrations, extension.Registration{Name: d.Name, Extension: proxy})
 	}
@@ -62,15 +64,21 @@ func childConfig(d ChildExtension, log *slog.Logger) childextension.Config {
 	return childextension.Config{
 		Name: d.Name, Logger: log, SubscribeRecorded: d.SubscribeRecorded, StartTimeout: childStartTimeout, PingInterval: childPingInterval, PingTimeout: childPingTimeout,
 		IdleTimeout: childIdleTimeout, RestartDelay: childRestartDelay,
-		Start: func(output func(string)) (childextension.Process, error) {
-			if d.Start != nil {
-				return d.Start(output)
-			}
-			p, err := childproc.Start(childproc.Command{Path: d.Path, Args: d.Args, Env: d.Env, Output: output})
-			if err != nil {
-				return nil, err
-			}
-			return ownedProcess{p}, nil
-		},
 	}
+}
+
+func startChild(d ChildExtension, ledger *childproc.Ledger, log *slog.Logger, output func(string)) (childextension.Process, error) {
+	if d.Start != nil {
+		return d.Start(output)
+	}
+	p, err := childproc.Start(childproc.Command{
+		Path: d.Path, Args: d.Args, Env: d.Env, Output: output, Ledger: ledger,
+		Unrecorded: func(err error) {
+			log.Warn("子プロセスを記録できなかった. Lyell が落ちると, この子プロセスが残ることがある", "extension", d.Name, "err", err)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ownedProcess{p}, nil
 }
