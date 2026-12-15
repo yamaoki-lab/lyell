@@ -14,7 +14,7 @@ import (
 //
 // 公開とは, 最初のタグ (v0.1.0) を打つこと. それより前に変更する時は, 意図した変更であることを示すため, ここの値も更新する.
 var releasedSchemaFiles = map[string]string{
-	"schema/0001.sql": "5eeecc34e1371303dd0339036b895b98e6372b983ac55c3a5c58f720dbda0fdf",
+	"schema/0001.sql": "091c1ee07dbaccb83de97cf1fcb6e9f9f01cff0fead19e87668f907684685fe5",
 }
 
 func TestSchemaFiles_ReleasedAreUnchanged(t *testing.T) {

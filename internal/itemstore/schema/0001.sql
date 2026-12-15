@@ -1,4 +1,4 @@
--- schema version 1 は, 次の 7 つのテーブルを作る (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41, yamaoki-lab/lyell#44, yamaoki-lab/lyell#45).
+-- schema version 1 は, 次の 7 つのテーブルを作る (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41, yamaoki-lab/lyell#44, yamaoki-lab/lyell#45, yamaoki-lab/lyell#136).
 --   items, revisions: item と, その revision.
 --   link_types, revision_links: リンクの型と, revision からのリンク.
 --   extension_progress: 拡張機能が, 記録された revision をどこまで処理したか.
