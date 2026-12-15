@@ -11,7 +11,10 @@ lint:
     - STANDARD
     - COMMENTS
 breaking:
-  # v1alpha1 のような安定していない名前空間の間は, 変えても止めない. v1 になると効き始める.
   use:
     - FILE
-  ignore_unstable_packages: true
+  # ignore_unstable_packages を使わず, 変えてよいパッケージを 1 つずつ挙げる. v1alpha1 にも, DB に保存するバイト列を定義するもの (lyell.storage, lyell.collection) があり, それを変えると記録済みのデータを読めなくなる.
+  # 挙げ忘れた新しいパッケージは検査されるので, 保存形式が知らないうちに検査から外れることはない. v1 になった API も検査されるよう, バージョンのディレクトリまで書く.
+  ignore:
+    - proto/lyell/api/v1alpha1
+    - proto/lyell/childprocess/v1alpha1

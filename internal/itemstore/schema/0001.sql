@@ -1,4 +1,9 @@
--- schema version 1: item と revision, revision のリンクとリンクの型, 拡張機能が処理を終えた位置の 5 つのテーブル (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41, yamaoki-lab/lyell#45).
+-- schema version 1 は, 次の 7 つのテーブルを作る (nk-a-79/hozonnyou#119, yamaoki-lab/lyell#41, yamaoki-lab/lyell#44, yamaoki-lab/lyell#45).
+--   items, revisions: item と, その revision.
+--   link_types, revision_links: リンクの型と, revision からのリンク.
+--   extension_progress: 拡張機能が, 記録された revision をどこまで処理したか.
+--   extension_records: 拡張機能が, このマシンで使う出力.
+--   extension_registrations: 拡張機能が, このマシンで最後に登録されていた時刻.
 --
 -- このファイルは公開後に変更しない. 適用済みの DB には二度と適用されないので, 変更すると, 新しく作成した DB とマイグレーションしてきた DB でスキーマが食い違う. 変更は次の番号のファイルで行う.
 -- 公開とは, Lyell の最初のタグ (v0.1.0) を打つこと. それより前は実データを記録した DB が存在しないので, 変更してよい (その場合は schema_test.go の SHA-256 も更新する).
