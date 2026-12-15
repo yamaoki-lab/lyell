@@ -244,13 +244,14 @@ func gone(pid int) func() bool {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 1000 {
+	// 子プロセスの起動を待つ場合もある. ディスクの遅いマシンでは, それだけで 10 秒を超えることがある.
+	const limit = time.Minute
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if ok() {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Errorf("10 秒待っても, %s", what)
+	t.Errorf("%v 待っても, %s", limit, what)
 }
 
 func TestProxy_Calls(t *testing.T) {
