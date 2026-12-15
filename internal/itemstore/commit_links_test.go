@@ -60,11 +60,12 @@ func TestRevisionLinks_RejectsThinnedInheritance(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := NewRevision{ItemID: item.ID, From: item.Head, Content: testContent("a"), InheritLinks: true}
-	if _, err := s.ValidateCommitRevision(ctx, req); !errors.Is(err, ErrLinksUnavailable) {
-		t.Errorf("ValidateCommitRevision() error = %v, want ErrLinksUnavailable", err)
+	var unavailable *LinksUnavailableError
+	if _, err := s.ValidateCommitRevision(ctx, req); !errors.Is(err, ErrLinksUnavailable) || !errors.As(err, &unavailable) || unavailable.Revision != item.Head {
+		t.Errorf("ValidateCommitRevision() error = %v, want %s を指す ErrLinksUnavailable", err, item.Head)
 	}
-	if _, err := s.CommitRevision(ctx, req); !errors.Is(err, ErrLinksUnavailable) {
-		t.Errorf("CommitRevision() error = %v, want ErrLinksUnavailable", err)
+	if _, err := s.CommitRevision(ctx, req); !errors.Is(err, ErrLinksUnavailable) || !errors.As(err, &unavailable) || unavailable.Revision != item.Head {
+		t.Errorf("CommitRevision() error = %v, want %s を指す ErrLinksUnavailable", err, item.Head)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/yamaoki-lab/lyell/extension"
+	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/internal/blobstore"
 	"github.com/yamaoki-lab/lyell/internal/itemstore"
 )
@@ -182,9 +183,9 @@ func (s *itemService) openExtension(ctx context.Context, name string, rev itemst
 	if errors.As(err, &unavailable) {
 		switch unavailable.Reason {
 		case extension.EnvironmentUnmet:
-			return extension.OpenResult{}, failedPrecondition("EXTENSION_ENVIRONMENT_UNMET", name, unavailable)
+			return extension.OpenResult{}, failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_EXTENSION_ENVIRONMENT_UNMET, name, unavailable)
 		case extension.InputMissing:
-			return extension.OpenResult{}, failedPrecondition("EXTENSION_INPUT_MISSING", name, unavailable)
+			return extension.OpenResult{}, failedPrecondition(apiv1alpha1.PreconditionViolationType_PRECONDITION_VIOLATION_TYPE_EXTENSION_INPUT_MISSING, name, unavailable)
 		case extension.NotResponding:
 			return extension.OpenResult{}, connect.NewError(connect.CodeUnavailable, unavailable)
 		}

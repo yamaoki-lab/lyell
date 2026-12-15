@@ -84,7 +84,17 @@ type Revision struct {
 var ErrNotFound = errors.New("itemstore: 見つかりません")
 
 // ErrBlobNotFound は, Data を渡さずに記録しようとした時に, Content.Blob の blob が存在しないことを表す.
+//
+// CreateItem と CommitRevision は *BlobNotFoundError を返し, errors.Is(err, ErrBlobNotFound) は真になる.
 var ErrBlobNotFound = errors.New("itemstore: blob が見つかりません")
+
+// BlobNotFoundError は, どの blob がなかったかを持つ ErrBlobNotFound.
+type BlobNotFoundError struct{ Sum blobstore.Sum }
+
+func (e *BlobNotFoundError) Error() string { return fmt.Sprintf("blob %s: %v", e.Sum, ErrBlobNotFound) }
+
+// Is は, errors.Is(err, ErrBlobNotFound) を真にする.
+func (e *BlobNotFoundError) Is(target error) bool { return target == ErrBlobNotFound }
 
 // ErrInvalid は, 引数が不正な時のエラー (不明な種類, 親の重複等). 呼び出し側の誤りなので, 同じ引数で再試行しても成功しない. API では, サーバの故障と区別して呼び出し側に返すために使う.
 var ErrInvalid = errors.New("itemstore: 引数が不正です")
@@ -194,7 +204,7 @@ func (s *Store) placeBlob(ctx context.Context, sum blobstore.Sum, data io.Reader
 	}
 	size, err := s.blobs.Size(ctx, sum)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, fmt.Errorf("blob %s: %w", sum, ErrBlobNotFound)
+		return 0, &BlobNotFoundError{Sum: sum}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("blob %s のサイズ取得に失敗しました: %w", sum, err)
