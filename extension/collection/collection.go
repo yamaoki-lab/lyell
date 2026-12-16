@@ -61,6 +61,9 @@ func (collection) Validate(ctx context.Context, req extension.ValidateRequest) e
 	for i, ref := range data.GetReferences() {
 		resolved := ref.GetItem().GetResolvedRevisionId()
 		if resolved == "" {
+			if err := checkUnresolved(ctx, req.Handle, ref); err != nil {
+				return fmt.Errorf("references[%d]: %w", i, err)
+			}
 			continue
 		}
 		rev, err := req.Handle.Read(ctx, revisionTarget(resolved))
@@ -73,6 +76,22 @@ func (collection) Validate(ctx context.Context, req extension.ValidateRequest) e
 		}
 	}
 	return nil
+}
+
+// checkUnresolved は, 解決先の無い参照が, 解決できない参照であることを確かめる. 作成時の head は後から分からないので, 解決できるのに記録しないと, 古い revision を開いた時に当時の状態を再現できなくなる.
+func checkUnresolved(ctx context.Context, h extension.Handle, ref *collectionv1alpha1.Reference) error {
+	item := ref.GetItem()
+	if item == nil {
+		return nil
+	}
+	_, err := h.Read(ctx, itemTarget(item.GetItemId()))
+	if errors.Is(err, extension.ErrNotOnMachine) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("item %s がこのマシンにあるかを確かめられません: %w", item.GetItemId(), err)
+	}
+	return fmt.Errorf("item %s はこのマシンにあるので, resolved_revision_id が必要です", item.GetItemId())
 }
 
 func (collection) Open(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
