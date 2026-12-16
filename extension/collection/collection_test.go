@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -39,6 +40,8 @@ type fixture struct {
 	dir    string
 	hs     *httptest.Server
 	client apiv1alpha1connect.ItemServiceClient
+	// stop は, サーバを止めて DB を閉じる. テストの終わりにも呼ぶ.
+	stop func()
 }
 
 // start は, dir の DB を開いたサーバを起動する.
@@ -48,12 +51,15 @@ func start(t *testing.T, dir string, extensions ...extension.Registration) fixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
 	mux := http.NewServeMux()
 	s.Register(mux)
 	hs := httptest.NewServer(mux)
-	t.Cleanup(hs.Close)
-	return fixture{t, dir, hs, apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)}
+	stop := sync.OnceFunc(func() {
+		hs.Close()
+		_ = s.Close()
+	})
+	t.Cleanup(stop)
+	return fixture{t, dir, hs, apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL), stop}
 }
 
 func (f fixture) do(method, path, body string) (*http.Response, []byte) {
@@ -390,6 +396,7 @@ func TestCollection_WithoutExtension(t *testing.T) {
 	c := with.mustCreate(following(a.GetId()))
 	// head を戻し, コレクションの記録だけが kept を参照する状態にする.
 	with.exec("UPDATE items SET head = ? WHERE id = ?", a.GetHead(), a.GetId())
+	with.stop()
 
 	f := start(t, dir)
 	if _, err := f.create(f.build(following(a.GetId()))); connect.CodeOf(err) != connect.CodeFailedPrecondition {
