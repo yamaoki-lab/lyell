@@ -61,7 +61,9 @@ func subscribePiped(t *testing.T, cfg childextension.Config, reader extension.Re
 	t.Helper()
 	ext := pipedSubscriber{readers: make(chan extension.RecordedReader, 8)}
 	if cfg.Start == nil {
-		cfg.Start = func(func(string)) (childextension.Process, error) { return startPiped(ext, func() {}), nil }
+		cfg.Start = func(context.Context, func(string)) (childextension.Process, error) {
+			return startPiped(ext, func() {}), nil
+		}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

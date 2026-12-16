@@ -167,7 +167,7 @@ func TestChildJobs(t *testing.T) {
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			var started atomic.Int32
-			f := start(t, server.ChildExtension{Start: func(output func(string)) (server.ChildProcess, error) {
+			f := start(t, server.ChildExtension{Start: func(_ context.Context, output func(string)) (server.ChildProcess, error) {
 				p, err := childproc.Start(childproc.Command{Path: path, Args: []string{"serve", name, "jobs"}, Output: output})
 				if err != nil {
 					return nil, err
