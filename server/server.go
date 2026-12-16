@@ -129,7 +129,7 @@ func Open(ctx context.Context, cfg Config) (_ *Server, err error) {
 // maxMessageBytes は, ItemService が受け付けるメッセージの展開後のサイズの上限. blob のバイト列は blob の HTTP エンドポイントを経由するため, この上限は適用されない.
 const maxMessageBytes = 1 << 20
 
-// Register は, API のパスを mux に登録する.
+// Register は, API のパスを mux に登録する. パスは API のバージョンだけで決まり, 製品ごとには変えられない. CORS のヘッダは付けないので, 必要なら, 組み込む側がミドルウェアで付ける.
 func (s *Server) Register(mux *http.ServeMux) {
 	// connect-go はデフォルトではメッセージのサイズを制限せず, gzip も受け付ける. 上限が無いと, 小さな gzip のリクエストであっても, バリデーションの前に極めて大きなメッセージが展開されてしまう.
 	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(s.service, connect.WithReadMaxBytes(maxMessageBytes)))
