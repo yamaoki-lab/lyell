@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -14,6 +16,16 @@ import (
 	apiv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1"
 	"github.com/yamaoki-lab/lyell/gen/lyell/api/v1alpha1/apiv1alpha1connect"
 )
+
+// clientWithoutExtensions は, s と同じ DB を使い, 拡張機能を登録していないサーバのクライアントを返す.
+func clientWithoutExtensions(t *testing.T, s *Server) apiv1alpha1connect.ItemServiceClient {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(apiv1alpha1connect.NewItemServiceHandler(&itemService{items: s.items, blobs: s.blobs, log: s.log}))
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+	return apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
+}
 
 func TestCommitRevision_ValidatesExtensionWhenLinksChange(t *testing.T) {
 	const name, required = "lyell.clock", apiv1alpha1.LinkType_LINK_TYPE_REQUIRED
@@ -27,12 +39,10 @@ func TestCommitRevision_ValidatesExtensionWhenLinksChange(t *testing.T) {
 	})
 	dir := t.TempDir()
 	cfg := Config{DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs")}
-	// 同じ DB を, 拡張機能を登録せずに開いたサーバ.
-	_, plain := startTestServerWithConfig(t, cfg)
 	cfg.Extensions = []extension.Registration{{Name: name, Extension: ext}}
 	s, hs := startTestServerWithConfig(t, cfg)
 	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
-	without := apiv1alpha1connect.NewItemServiceClient(plain.Client(), plain.URL)
+	without := clientWithoutExtensions(t, s)
 
 	a, b := createItem(t, s, c, "a").GetItem().GetId(), createItem(t, s, c, "b").GetItem().GetId()
 	links := func(ids ...string) *apiv1alpha1.LinkList {
@@ -88,11 +98,10 @@ func TestCommitRevision_IgnoresDroppedNoncopyableLinks(t *testing.T) {
 	})
 	dir := t.TempDir()
 	cfg := Config{DBPath: filepath.Join(dir, "lyell.db"), BlobDir: filepath.Join(dir, "blobs")}
-	_, plain := startTestServerWithConfig(t, cfg)
 	cfg.Extensions = []extension.Registration{{Name: name, Extension: ext}}
 	s, hs := startTestServerWithConfig(t, cfg)
 	c := apiv1alpha1connect.NewItemServiceClient(hs.Client(), hs.URL)
-	without := apiv1alpha1connect.NewItemServiceClient(plain.Client(), plain.URL)
+	without := clientWithoutExtensions(t, s)
 	db, err := sql.Open("sqlite", cfg.DBPath)
 	if err != nil {
 		t.Fatal(err)
