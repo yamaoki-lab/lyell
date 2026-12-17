@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // ErrInUse は, 他の Server が同じ DB を開いていることを表す. 同じプロセスの中の Server でも, 他のプロセスの Server でも同じ.
@@ -31,7 +32,8 @@ func lockDB(dbPath string) (unlock func() error, err error) {
 	if !held {
 		return nil, errors.Join(fmt.Errorf("%s: %w", dbPath, ErrInUse), f.Close())
 	}
-	return func() error { return errors.Join(releaseLock(f), f.Close()) }, nil
+	// Server.Close を 2 回呼んでも, 閉じたファイルを操作しない.
+	return sync.OnceValue(func() error { return errors.Join(releaseLock(f), f.Close()) }), nil
 }
 
 // resolveDBPath は, dbPath のシンボリックリンクをたどった先のパスを返す. DB がまだ無ければ, SQLite が DB を作る場所を返す.

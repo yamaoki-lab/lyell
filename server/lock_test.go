@@ -62,7 +62,15 @@ func TestOpen_RefusesDBInUse(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(cfg.DBPath + "-lock"); err != nil {
+		t.Errorf("Close() の後のロックファイルの Stat() error = %v, want nil", err)
+	}
 	mustOpen(t, cfg)
+	// 2 回目の Close は, 新しい Server のロックも外さない.
+	if err := first.Close(); err != nil {
+		t.Errorf("2 回目の Close() error = %v, want nil", err)
+	}
+	wantInUse(t, cfg)
 }
 
 func TestOpen_RefusesSymlinkToDBInUse(t *testing.T) {

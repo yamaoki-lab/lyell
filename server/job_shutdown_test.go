@@ -16,6 +16,13 @@ import (
 
 func TestJobs_CloseKeepsStoreOpenUntilJobsFinish(t *testing.T) {
 	s := startJobServer(t, 1)
+	unlock := s.unlock
+	s.unlock = func() error {
+		if _, err := s.items.RecordedAfter(context.Background(), 0, 1); err == nil {
+			t.Error("Close() が DB を閉じる前にロックを外した")
+		}
+		return unlock()
+	}
 	started := make(chan struct{})
 	s.run = func(ctx context.Context, req extension.JobRequest) error {
 		close(started)
@@ -24,6 +31,8 @@ func TestJobs_CloseKeepsStoreOpenUntilJobsFinish(t *testing.T) {
 		if err != nil {
 			t.Errorf("キャンセル後の Read() error = %v, want nil", err)
 		}
+		// Close がジョブを待っている間は, 他の Server を開けない.
+		wantInUse(t, lockTestConfig(filepath.Dir(s.db)))
 		return ctx.Err()
 	}
 	s.open(contentExtension, func(ctx context.Context, rev *apiv1alpha1.Revision, h extension.OpenHandle) string {
