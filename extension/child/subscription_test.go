@@ -39,7 +39,7 @@ func TestSubscription_KeepsChildUntilReported(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ext := pipedSubscriber{readers: make(chan extension.RecordedReader, 8)}
 		stopped := make(chan struct{}, 64)
-		cfg := childextension.Config{IdleTimeout: time.Minute, StartTimeout: time.Minute, Start: func(func(string)) (childextension.Process, error) {
+		cfg := childextension.Config{IdleTimeout: time.Minute, StartTimeout: time.Minute, Start: func(context.Context, func(string)) (childextension.Process, error) {
 			return startPiped(ext, func() { stopped <- struct{}{} }), nil
 		}}
 		subscribePiped(t, cfg, newMemoryReader(extension.Recorded{Number: 1}, extension.Recorded{Number: 2}))
@@ -68,7 +68,7 @@ func TestSubscription_ReportResetsFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ext := pipedSubscriber{readers: make(chan extension.RecordedReader, 8)}
 		processes := make(chan *pipedChild, 8)
-		cfg := childextension.Config{IdleTimeout: 24 * time.Hour, StartTimeout: time.Minute, RestartDelay: time.Hour, Start: func(func(string)) (childextension.Process, error) {
+		cfg := childextension.Config{IdleTimeout: 24 * time.Hour, StartTimeout: time.Minute, RestartDelay: time.Hour, Start: func(context.Context, func(string)) (childextension.Process, error) {
 			p := startPiped(ext, func() {})
 			processes <- p
 			return p, nil
@@ -101,7 +101,7 @@ func TestSubscription_UnsupportedChild(t *testing.T) {
 		starts, stops := 0, 0
 		cfg := childextension.Config{
 			IdleTimeout: time.Minute, StartTimeout: time.Minute, RestartDelay: time.Minute, Logger: slog.New(slog.NewTextHandler(&log, nil)),
-			Start: func(func(string)) (childextension.Process, error) {
+			Start: func(context.Context, func(string)) (childextension.Process, error) {
 				if starts++; starts > 1 {
 					return nil, errors.New("起動し直した")
 				}
@@ -220,6 +220,26 @@ func TestSubscription_CloseWaitsForReader(t *testing.T) {
 		}
 		if !reader.finished {
 			t.Error("Close が, 購読の終了を待たずに戻った")
+		}
+	})
+}
+
+func TestSubscription_CloseCancelsStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		cfg := childextension.Config{StartTimeout: time.Minute, Start: func(ctx context.Context, _ func(string)) (childextension.Process, error) {
+			close(entered)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		proxy, _ := subscribePiped(t, cfg, newMemoryReader(extension.Recorded{Number: 1}))
+		<-entered
+		began := time.Now()
+		if err := proxy.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(began); elapsed != 0 {
+			t.Errorf("購読のための起動中の Close の経過時間 = %v, want 0", elapsed)
 		}
 	})
 }

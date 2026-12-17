@@ -3,6 +3,7 @@
 package child_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -46,7 +47,7 @@ func TestLifecycle_KeepsDoublingDelay(t *testing.T) {
 		var started []int // 起動した時刻 (秒)
 		proxy := childextension.New(childextension.Config{
 			Name: name, Logger: slog.New(slog.DiscardHandler), IdleTimeout: time.Hour, RestartDelay: time.Second,
-			Start: func(func(string)) (childextension.Process, error) {
+			Start: func(context.Context, func(string)) (childextension.Process, error) {
 				started = append(started, int(time.Since(begin).Seconds()))
 				return nil, errors.New("起動の失敗")
 			},

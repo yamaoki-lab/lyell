@@ -195,7 +195,7 @@ func newProxy(t *testing.T, cfg childextension.Config, path, served string) (*ch
 	log := &logBuffer{}
 	cfg.Name, cfg.Logger, cfg.StartTimeout = name, slog.New(slog.NewTextHandler(log, nil)), 10*time.Second
 	cfg.IdleTimeout = cmp.Or(cfg.IdleTimeout, time.Hour)
-	cfg.Start = func(output func(string)) (childextension.Process, error) {
+	cfg.Start = func(_ context.Context, output func(string)) (childextension.Process, error) {
 		p, err := childproc.Start(childproc.Command{Path: path, Args: []string{"serve", served}, Output: output})
 		if err != nil {
 			return nil, err

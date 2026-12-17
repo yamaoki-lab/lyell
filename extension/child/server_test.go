@@ -147,14 +147,29 @@ func TestServer_StartsChild(t *testing.T) {
 		}
 	})
 	t.Run("プロダクトが子プロセスを起動する", func(t *testing.T) {
-		f := start(t, server.ChildExtension{Start: func(output func(string)) (server.ChildProcess, error) {
+		started := make(chan context.Context, 1)
+		f := start(t, server.ChildExtension{Start: func(ctx context.Context, output func(string)) (server.ChildProcess, error) {
+			started <- ctx
 			p, err := childproc.Start(childproc.Command{Path: os.Args[0], Args: []string{"serve", name}, Output: output})
 			if err != nil {
 				return nil, err
 			}
 			return process{p}, nil
 		}})
-		f.wantOpen(f.mustCreate("pid"), 200, "")
+		item := f.mustCreate("pid")
+		ctx := <-started
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("起動 context に期限がない")
+		}
+		if ctx.Err() != context.Canceled {
+			t.Errorf("起動後の context = %v, want Canceled", ctx.Err())
+		}
+		f.wantOpen(item, 200, "")
+		select {
+		case <-started:
+			t.Error("起動 context の終了後に子プロセスが起動し直された")
+		default:
+		}
 	})
 	t.Run("名前の重複", func(t *testing.T) {
 		dir := t.TempDir()

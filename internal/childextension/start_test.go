@@ -47,7 +47,7 @@ func (p startupProcess) Stop()                       { p.stop() }
 func startupProxy(t *testing.T, timeout time.Duration, s startupService) (*Proxy, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	var starts, stops atomic.Int32
-	p := New(Config{Name: "test.child", Logger: slog.Default(), StartTimeout: timeout, IdleTimeout: time.Hour, Start: func(func(string)) (Process, error) {
+	p := New(Config{Name: "test.child", Logger: slog.Default(), StartTimeout: timeout, IdleTimeout: time.Hour, Start: func(context.Context, func(string)) (Process, error) {
 		starts.Add(1)
 		serve, client := net.Pipe()
 		call, server := net.Pipe()
@@ -98,10 +98,12 @@ func TestStartupShared(t *testing.T) {
 		p, starts, _ := startupProxy(t, 10*time.Second, startupService{handshake: func(context.Context) *pb.HandshakeResponse {
 			return &pb.HandshakeResponse{Extension: "test.child", Contract: childcontract.Version}
 		}})
+		var startupCtx context.Context
 		start := p.cfg.Start
-		p.cfg.Start = func(output func(string)) (Process, error) {
-			proc, err := start(output)
+		p.cfg.Start = func(ctx context.Context, output func(string)) (Process, error) {
+			proc, err := start(ctx, output)
 			if starts.Load() == 1 {
+				startupCtx = ctx
 				close(entered)
 				<-release
 			}
@@ -121,6 +123,9 @@ func TestStartupShared(t *testing.T) {
 		b := call(t.Context())
 		synctest.Wait()
 		cancel()
+		if err := startupCtx.Err(); err != nil {
+			t.Errorf("最初の呼び出しをキャンセルした後の起動 context = %v, want nil", err)
+		}
 		close(release)
 		if err := <-a; err != context.Canceled {
 			t.Errorf("最初の Validate = %v", err)
@@ -139,6 +144,11 @@ func TestStartupTimeout(t *testing.T) {
 			<-ctx.Done()
 			return &pb.HandshakeResponse{}
 		}})
+		startChild := p.cfg.Start
+		p.cfg.Start = func(ctx context.Context, output func(string)) (Process, error) {
+			time.Sleep(500 * time.Millisecond)
+			return startChild(ctx, output)
+		}
 		start := time.Now()
 		err := p.Validate(t.Context(), extension.ValidateRequest{})
 		select {
@@ -151,6 +161,74 @@ func TestStartupTimeout(t *testing.T) {
 			t.Fatalf("Validate = %v, 停止回数 = %d, 経過 = %v", err, stops.Load(), time.Since(start))
 		}
 	})
+}
+
+func TestStartupTimeoutCancelsStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(Config{StartTimeout: time.Second, Start: func(ctx context.Context, _ func(string)) (Process, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return nil, errors.New("Start の context が終了しませんでした")
+			}
+		}})
+		began := time.Now()
+		_, _, _, err := p.begin(t.Context(), nil)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != time.Second {
+			t.Errorf("起動の error = %v, 経過 = %v, want DeadlineExceeded, 1 秒", err, time.Since(began))
+		}
+	})
+}
+
+func TestStartupCloseCancelsStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, done := make(chan struct{}), make(chan error, 1)
+		p := New(Config{StartTimeout: time.Minute, Start: func(ctx context.Context, _ func(string)) (Process, error) {
+			close(entered)
+			<-ctx.Done()
+			time.Sleep(time.Second)
+			return nil, ctx.Err()
+		}})
+		go func() {
+			_, _, _, err := p.begin(t.Context(), nil)
+			done <- err
+		}()
+		<-entered
+		began := time.Now()
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(began)
+		if err := <-done; !errors.Is(err, context.Canceled) || elapsed != time.Second {
+			t.Errorf("起動の error = %v, Close の経過 = %v, want Canceled, 1 秒", err, elapsed)
+		}
+	})
+}
+
+func TestStartupTimeoutStopsLateProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopped := false
+		p := New(Config{StartTimeout: time.Second, Start: func(ctx context.Context, _ func(string)) (Process, error) {
+			<-ctx.Done()
+			return startupProcess{stop: func() { stopped = true }}, nil
+		}})
+		_, _, _, err := p.begin(t.Context(), nil)
+		if !errors.Is(err, context.DeadlineExceeded) || !stopped {
+			t.Errorf("起動の error = %v, 子プロセスの停止 = %t, want DeadlineExceeded, true", err, stopped)
+		}
+	})
+}
+
+// Start がエラーと一緒に返した値は, 使えるものとは限らないので, 触らない.
+func TestStartupErrorIgnoresProcess(t *testing.T) {
+	want := errors.New("起動の失敗")
+	p := New(Config{StartTimeout: time.Minute, Start: func(context.Context, func(string)) (Process, error) {
+		return (*startupProcess)(nil), want
+	}})
+	if _, _, _, err := p.begin(t.Context(), nil); !errors.Is(err, want) {
+		t.Errorf("起動の error = %v, want %v", err, want)
+	}
 }
 
 func TestWatchedConn(t *testing.T) {

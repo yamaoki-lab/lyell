@@ -71,7 +71,7 @@ func TestRestartAfterLostPing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		starts := 0
-		start := func(func(string)) (Process, error) {
+		start := func(context.Context, func(string)) (Process, error) {
 			starts++
 			serve, client := net.Pipe()
 			call, server := net.Pipe()

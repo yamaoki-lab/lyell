@@ -92,7 +92,7 @@ func testRecordedResume(t *testing.T, path string) {
 	t.Helper()
 	var started atomic.Int32
 	var processNow atomic.Pointer[childproc.Process]
-	f := start(t, server.ChildExtension{SubscribeRecorded: true, Start: func(output func(string)) (server.ChildProcess, error) {
+	f := start(t, server.ChildExtension{SubscribeRecorded: true, Start: func(_ context.Context, output func(string)) (server.ChildProcess, error) {
 		mode := "recorded"
 		if started.Add(1) == 1 {
 			mode = "recorded-crash"

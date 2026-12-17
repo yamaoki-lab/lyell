@@ -35,8 +35,8 @@ type Config struct {
 	// Name は, 拡張機能の名前.
 	Name string
 	// Start は, 子プロセスを起動する. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
-	Start func(output func(line string)) (Process, error)
-	// StartTimeout は, 起動してから Handshake が終わるまでの上限.
+	Start func(ctx context.Context, output func(line string)) (Process, error)
+	// StartTimeout は, Start を呼んでから Handshake が終わるまでの上限.
 	StartTimeout time.Duration
 	// 子プロセスが PingInterval の間何も送らなければ ping を送り, PingTimeout 以内に応答が無ければ止める.
 	PingInterval, PingTimeout time.Duration
@@ -52,10 +52,12 @@ type Config struct {
 // Proxy は, 子プロセスで動く拡張機能. 子プロセスは, 最初に必要になった時に起動する.
 type Proxy struct {
 	cfg Config
-	// turn は, 子プロセスの起動を 1 つずつにし, current, closed, retryAt を守る. 待つ間に context の終了に気付けるよう, channel にする.
+	// shutdown は, Close が turn や購読の終了を待つ前に, 進行中の起動を中断する.
+	shutdown context.Context
+	stop     context.CancelFunc
+	// turn は, 子プロセスの起動を 1 つずつにし, current と retryAt を守る. 待機中に context の終了を検知できるよう, channel にする.
 	turn    chan struct{}
 	current *child
-	closed  bool
 	retryAt time.Time // 次に起動してよい時刻
 
 	recorded *recordedSubscription
@@ -78,17 +80,20 @@ type child struct {
 }
 
 // New は, 子プロセスを起動せずに Proxy を返す.
-func New(cfg Config) *Proxy { return &Proxy{cfg: cfg, turn: make(chan struct{}, 1)} }
+func New(cfg Config) *Proxy {
+	shutdown, stop := context.WithCancel(context.Background())
+	return &Proxy{cfg: cfg, shutdown: shutdown, stop: stop, turn: make(chan struct{}, 1)}
+}
 
 // Close は, 子プロセスを止め, 以後は起動しない.
 func (p *Proxy) Close() error {
+	p.stop()
 	if p.recorded != nil {
 		p.recorded.stop()
 		<-p.recorded.done
 	}
 	p.turn <- struct{}{}
 	defer func() { <-p.turn }()
-	p.closed = true
 	if p.current != nil {
 		p.current.process.Stop()
 	}
@@ -96,11 +101,22 @@ func (p *Proxy) Close() error {
 }
 
 func (p *Proxy) start(ctx context.Context) (*child, error) {
-	process, err := p.cfg.Start(func(line string) {
+	// 起動を待つ他の呼び出し元のため, この呼び出しがキャンセルされても起動は続ける.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.StartTimeout)
+	defer cancel()
+	stop := context.AfterFunc(p.shutdown, cancel)
+	defer stop()
+
+	process, err := p.cfg.Start(ctx, func(line string) {
 		p.cfg.Logger.Info("拡張機能の子プロセスの出力", "extension", p.cfg.Name, "line", line)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("子プロセスを起動できません: %w", err)
+	}
+	// 中断した後に起動が終わった子プロセスは, 誰も使わない.
+	if err := ctx.Err(); err != nil {
+		process.Stop()
+		return nil, fmt.Errorf("子プロセスの起動を中断しました: %w", err)
 	}
 	serve, call := process.Conns()
 	c := &child{process: process, disconnected: make(chan struct{}), handles: &handles{calls: make(map[string]any)}}
@@ -121,10 +137,10 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 	}
 	go childproc.ServeHTTP(serve, mux)
 
-	// 起動を待つ他の呼び出しのため, この呼び出しがキャンセルされても続ける.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.StartTimeout)
-	defer cancel()
 	resp, err := c.client.Handshake(ctx, connect.NewRequest(&childprocessv1alpha1.HandshakeRequest{Contract: childcontract.Version, Extension: p.cfg.Name, SubscribeRecorded: p.recorded != nil}))
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err == nil && (resp.Msg.GetContract() != childcontract.Version || resp.Msg.GetExtension() != p.cfg.Name) {
 		err = fmt.Errorf("契約の番号 %d と名前 %q が, %d と %q に一致しません", resp.Msg.GetContract(), resp.Msg.GetExtension(), childcontract.Version, p.cfg.Name)
 	}

@@ -39,7 +39,7 @@ func (p *Proxy) begin(ctx context.Context, handle any) (c *child, callID string,
 
 // running は, 動いている子プロセスを返す. 失敗が続いていれば, 次に起動してよい時刻まで起動しない. p.turn を持って呼ぶ.
 func (p *Proxy) running(ctx context.Context) (*child, error) {
-	if p.closed {
+	if p.shutdown.Err() != nil {
 		return nil, errors.New("プロキシは閉じられています")
 	}
 	if p.current != nil {

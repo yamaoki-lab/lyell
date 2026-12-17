@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"time"
@@ -30,7 +31,9 @@ type ChildExtension struct {
 	// Env は, 子プロセスに渡す環境変数の全て ("名前=値"). このプロセスの環境変数は引き継がない.
 	Env []string
 	// Start が nil でなければ, Path を起動する代わりに呼ぶ. OS の仕組み (macOS の XPC 等) で子プロセスに接続するプロダクトが使う. この子プロセスは, Lyell が落ちた後に Open が止める対象にならない. output は, 子プロセスの出力の 1 行ごとに呼ぶ.
-	Start func(output func(line string)) (ChildProcess, error)
+	// ctx の期限は Handshake まで含めた起動全体にかかり, Lyell を閉じる時にもキャンセルされる. ctx が終了したら戻ること.
+	// ctx は起動の処理が終わるとキャンセルされる. 子プロセスの寿命には使わず, exec.CommandContext にそのまま渡さないこと.
+	Start func(ctx context.Context, output func(line string)) (ChildProcess, error)
 }
 
 // ChildProcess は, ChildExtension の Start が返す子プロセス.
@@ -52,7 +55,9 @@ func childExtensions(declared []ChildExtension, ledger *childproc.Ledger, log *s
 	var registrations []extension.Registration
 	for _, d := range declared {
 		cfg := childConfig(d, log)
-		cfg.Start = func(output func(string)) (childextension.Process, error) { return startChild(d, ledger, log, output) }
+		cfg.Start = func(ctx context.Context, output func(string)) (childextension.Process, error) {
+			return startChild(ctx, d, ledger, log, output)
+		}
 		proxy := childextension.New(cfg)
 		proxies = append(proxies, proxy)
 		registrations = append(registrations, extension.Registration{Name: d.Name, Extension: proxy})
@@ -67,9 +72,12 @@ func childConfig(d ChildExtension, log *slog.Logger) childextension.Config {
 	}
 }
 
-func startChild(d ChildExtension, ledger *childproc.Ledger, log *slog.Logger, output func(string)) (childextension.Process, error) {
+func startChild(ctx context.Context, d ChildExtension, ledger *childproc.Ledger, log *slog.Logger, output func(string)) (childextension.Process, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if d.Start != nil {
-		return d.Start(output)
+		return d.Start(ctx, output)
 	}
 	p, err := childproc.Start(childproc.Command{
 		Path: d.Path, Args: d.Args, Env: d.Env, Output: output, Ledger: ledger,
