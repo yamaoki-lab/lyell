@@ -62,7 +62,15 @@ func TestOpen_RefusesDBInUse(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(cfg.DBPath + "-lock"); err != nil {
+		t.Errorf("Close() の後のロックファイルの Stat() error = %v, want nil", err)
+	}
 	mustOpen(t, cfg)
+	// 2 回目の Close は, 新しい Server のロックも外さない.
+	if err := first.Close(); err != nil {
+		t.Errorf("2 回目の Close() error = %v, want nil", err)
+	}
+	wantInUse(t, cfg)
 }
 
 func TestOpen_RefusesSymlinkToDBInUse(t *testing.T) {
@@ -74,6 +82,44 @@ func TestOpen_RefusesSymlinkToDBInUse(t *testing.T) {
 		t.Skipf("シンボリックリンクを作れない: %v", err)
 	}
 	wantInUse(t, link)
+}
+
+// DB がまだ無い時に, それを指すシンボリックリンクを通して開いても, リンク先の DB をロックする.
+func TestOpen_RefusesSymlinkToNewDBInUse(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// links は, 作るシンボリックリンク (一時ディレクトリから見たパス) と, そのリンク先 (リンクのあるディレクトリから見たパス).
+		links        [][2]string
+		first, other string
+	}{
+		{"同じリンク", [][2]string{{"link.db", "real/x.db"}}, "link.db", "link.db"},
+		{"リンク先", [][2]string{{"link.db", "real/x.db"}}, "link.db", "real/x.db"},
+		{"リンクへのリンク", [][2]string{{"link.db", "real/next.db"}, {"real/next.db", "x.db"}}, "link.db", "real/x.db"},
+		{"リンクされたディレクトリ内の親ディレクトリ配下を指すリンク", [][2]string{{"dir", "real/sub"}, {"real/sub/link.db", "../x.db"}}, "dir/link.db", "real/x.db"},
+	} {
+		for _, absolute := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/absolute=%t", tt.name, absolute), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.MkdirAll(filepath.Join(dir, "real", "sub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for _, l := range tt.links {
+					link, target := filepath.Join(dir, l[0]), filepath.FromSlash(l[1])
+					if absolute {
+						target = filepath.Join(filepath.Dir(link), target)
+					}
+					if err := os.Symlink(target, link); err != nil {
+						t.Skipf("シンボリックリンクを作れない: %v", err)
+					}
+				}
+				cfg := lockTestConfig(dir)
+				cfg.DBPath = filepath.Join(dir, tt.first)
+				mustOpen(t, cfg)
+				cfg.DBPath = filepath.Join(dir, tt.other)
+				wantInUse(t, cfg)
+			})
+		}
+	}
 }
 
 func TestOpen_ReleasesDBOnFailure(t *testing.T) {
