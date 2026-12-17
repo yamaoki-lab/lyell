@@ -279,6 +279,9 @@ func TestCollection_Validate(t *testing.T) {
 		{name: "空", ok: true},
 		{name: "現在の head", data: one(resolved(a.GetId(), moved)), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(moved))}, ok: true},
 		{name: "head でなくなった revision", data: one(resolved(a.GetId(), a.GetHead())), links: []*apiv1alpha1.Link{required(item(a.GetId())), required(revision(a.GetHead()))}, ok: true},
+		{name: "マシンに無い item", data: one(following(missing)), links: []*apiv1alpha1.Link{required(item(missing))}, ok: true},
+		{name: "マシンにある item の解決先が無い", data: one(following(a.GetId())), links: []*apiv1alpha1.Link{required(item(a.GetId()))}},
+		{name: "マシンに無い item の後に, 解決先の無い参照がある", data: one(following(missing), following(a.GetId())), links: []*apiv1alpha1.Link{required(item(missing)), required(item(a.GetId()))}},
 		{name: "他の種類のリンク", data: one(pinned(moved)), links: []*apiv1alpha1.Link{required(revision(moved)), {Type: apiv1alpha1.LinkType_LINK_TYPE_BELONGS_TO, Target: item(b.GetId())}}, ok: true},
 		{name: "メッセージでない", data: []byte{0xff}},
 		{name: "参照先が無い", data: one(&collectionv1alpha1.Reference{Tags: []string{"main"}})},
@@ -406,5 +409,26 @@ func TestCollection_WithoutExtension(t *testing.T) {
 	found, err := items.ExtensionItemsReaching(t.Context(), collection.Name, itemstore.LinkTarget{Item: itemstore.ID(uuid.MustParse(a.GetId()))}, itemstore.ID{}, 10)
 	if err != nil || len(found) != 1 || found[0].ID.String() != c.GetId() {
 		t.Errorf("ExtensionItemsReaching() = %v, %v, want コレクション", found, err)
+	}
+}
+
+// brokenHandle は, 読み取りが常に失敗するハンドル.
+type brokenHandle struct{ extension.Handle }
+
+func (brokenHandle) Read(context.Context, *apiv1alpha1.LinkTarget) (*apiv1alpha1.Revision, error) {
+	return nil, io.ErrUnexpectedEOF
+}
+
+// item がマシンにあるかを確かめられなければ, マシンに無いとはみなさない.
+func TestCollection_ValidateReturnsLookupError(t *testing.T) {
+	refs := []*collectionv1alpha1.Reference{following(uuid.NewString())}
+	data, links, err := collection.Build(t.Context(), func(context.Context, string) (string, error) { return "", extension.ErrNotOnMachine }, "", refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := &apiv1alpha1.Revision{Content: &apiv1alpha1.RevisionContent{ExtensionData: data}, Links: &apiv1alpha1.LinkList{Links: links}}
+	err = collection.Registration().Extension.Validate(t.Context(), extension.ValidateRequest{Revision: rev, Handle: brokenHandle{}})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("Validate() error = %v, want %v", err, io.ErrUnexpectedEOF)
 	}
 }
