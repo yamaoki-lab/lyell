@@ -122,6 +122,21 @@ func TestOpen_RefusesSymlinkToNewDBInUse(t *testing.T) {
 	}
 }
 
+// リンクが循環していれば, Open はリンクをたどり続けずにエラーを返す.
+func TestOpen_RefusesSymlinkLoop(t *testing.T) {
+	dir := t.TempDir()
+	cfg := lockTestConfig(dir)
+	other := filepath.Join(dir, "other.db")
+	if err := errors.Join(os.Symlink(other, cfg.DBPath), os.Symlink(cfg.DBPath, other)); err != nil {
+		t.Skipf("シンボリックリンクを作れません: %v", err)
+	}
+	s, err := Open(t.Context(), cfg)
+	if err == nil {
+		_ = s.Close()
+		t.Error("循環するリンクの Open() の error が nil でした. 期待値はエラーです")
+	}
+}
+
 func TestOpen_ReleasesDBOnFailure(t *testing.T) {
 	cfg := lockTestConfig(t.TempDir())
 	if err := os.WriteFile(cfg.DBPath, []byte("SQLite の DB ではないファイル"), 0o600); err != nil {
