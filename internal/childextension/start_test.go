@@ -311,3 +311,20 @@ func TestPingWhileReading(t *testing.T) {
 		}
 	})
 }
+
+func TestStartupNotAfterClose(t *testing.T) {
+	var starts atomic.Int32
+	p := New(Config{StartTimeout: time.Minute, Start: func(context.Context, func(string)) (Process, error) {
+		starts.Add(1)
+		return nil, errors.New("起動に失敗しました")
+	}})
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := p.begin(t.Context(), nil); err == nil {
+		t.Error("閉じた後の呼び出しが成功しました")
+	}
+	if n := starts.Load(); n != 0 {
+		t.Errorf("閉じた後に Start を呼んだ回数が %d でした. 期待値は 0 です", n)
+	}
+}
