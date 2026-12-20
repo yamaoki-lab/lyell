@@ -8,7 +8,7 @@ type Ledger struct{}
 // NewLedger は, 何も記録しない Ledger を返す.
 func NewLedger(string) *Ledger { return &Ledger{} }
 
-func (l *Ledger) add(int) (remove func(), err error) { return nil, ErrUnsupported }
+func (l *Ledger) add(int, string) (remove func(), err error) { return nil, ErrUnsupported }
 
 // Close は, この OS では何もしない.
 func (l *Ledger) Close() error { return nil }

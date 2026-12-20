@@ -44,9 +44,9 @@ type identity struct {
 	start string
 }
 
-// add は, プロセス pid を記録し, 記録を消す関数を返す.
-func (l *Ledger) add(pid int) (remove func(), err error) {
-	id, err := identify(pid)
+// add は, 実行ファイル path で起動したプロセス pid を記録し, 記録を消す関数を返す.
+func (l *Ledger) add(pid int, path string) (remove func(), err error) {
+	id, err := identifyAfterExec(pid, path)
 	if err != nil {
 		return nil, fmt.Errorf("childproc: 子プロセス %d を記録できません: %w", pid, err)
 	}
@@ -57,12 +57,12 @@ func (l *Ledger) add(pid int) (remove func(), err error) {
 			return nil, err
 		}
 	}
-	path := filepath.Join(l.session, strconv.Itoa(pid))
-	if err := os.WriteFile(path, []byte(id.start+"\n"+id.path), 0o600); err != nil {
+	record := filepath.Join(l.session, strconv.Itoa(pid))
+	if err := os.WriteFile(record, []byte(id.start+"\n"+id.path), 0o600); err != nil {
 		return nil, err
 	}
 	return func() {
-		_ = os.Remove(path)
+		_ = os.Remove(record)
 		// 記録を消すまで l を参照し, GC がロックのファイルを閉じないようにする. 閉じるとロックが外れ, 動いている子プロセスを, 他の Lyell が残骸として止めてしまう.
 		runtime.KeepAlive(l)
 	}, nil
@@ -163,6 +163,28 @@ func stopLocked(session string, lock *os.File) error {
 		}
 	}
 	return errors.Join(append(errs, os.RemoveAll(session))...)
+}
+
+// identifyAfterExec は, 実行ファイル path で起動したプロセス pid を識別する. 起動が戻った時点でも, まだ exec が終わっておらず, Lyell 自身の実行ファイルが見えていることがある. そのまま記録すると, 後で残った子プロセスを止められない. そこで, path が Lyell と別のファイルなら, Lyell の実行ファイルが見えなくなるまで待つ. exec は起動と同じシステムコールの中で進むので, 待つのは一瞬である.
+func identifyAfterExec(pid int, path string) (identity, error) {
+	self, err := os.Executable()
+	var ours, target os.FileInfo
+	if err == nil {
+		ours, err = os.Stat(self)
+	}
+	if err == nil {
+		target, err = os.Stat(path)
+	}
+	differs := err == nil && !os.SameFile(ours, target)
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(100 * time.Microsecond) {
+		id, err := identify(pid)
+		if err != nil || !differs || time.Now().After(deadline) {
+			return id, err
+		}
+		if seen, err := os.Stat(id.path); err != nil || !os.SameFile(seen, ours) {
+			return id, nil
+		}
+	}
 }
 
 // stopTimeout は, 強制終了したグループが終わるのを待つ時間の上限. テストでは短くする.

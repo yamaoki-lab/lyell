@@ -134,7 +134,7 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 				group = process(0).Process.Pid
 			}
 			cmd := process(group)
-			id, err := identify(cmd.Process.Pid)
+			id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -182,7 +182,7 @@ func sleeper(t *testing.T) (pid int, record string, ended func() syscall.Signal)
 		_ = cmd.Process.Kill()
 		<-waited
 	})
-	id, err := identify(cmd.Process.Pid)
+	id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestStopLeftovers_GivesUpWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
-	id, err := identify(cmd.Process.Pid)
+	id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
 	if err != nil {
 		t.Fatal(err)
 	}
