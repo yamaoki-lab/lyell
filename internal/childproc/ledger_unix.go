@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,11 @@ func (l *Ledger) add(pid int) (remove func(), err error) {
 	if err := os.WriteFile(path, []byte(id.start+"\n"+id.path), 0o600); err != nil {
 		return nil, err
 	}
-	return func() { _ = os.Remove(path) }, nil
+	return func() {
+		_ = os.Remove(path)
+		// 記録を消すまで l を参照し, GC がロックのファイルを閉じないようにする. 閉じるとロックが外れ, 動いている子プロセスを, 他の Lyell が残骸として止めてしまう.
+		runtime.KeepAlive(l)
+	}, nil
 }
 
 func (l *Ledger) open() error {
@@ -122,7 +127,12 @@ func stopSession(session string) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	return stopLocked(session, lock)
+}
+
+// stopLocked は, セッションのロックのファイル lock を開いた後の, stopSession の続き.
+func stopLocked(session string, lock *os.File) error {
+	err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return nil
 	}
@@ -130,6 +140,10 @@ func stopSession(session string) error {
 		return err
 	}
 	records, err := os.ReadDir(session)
+	if errors.Is(err, fs.ErrNotExist) {
+		// 開いてからロックを取るまでの間に, 別の Lyell が後片付けを終えた.
+		return nil
+	}
 	errs := []error{err}
 	for _, r := range records {
 		// ロックのファイルの名前は, 数値ではない. 0 と 1 は, kill に渡すと, 他のグループのプロセスにも届く.
