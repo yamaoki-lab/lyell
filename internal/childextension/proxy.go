@@ -75,8 +75,9 @@ type child struct {
 	broken           atomic.Bool // 接続が切れた
 
 	mu        sync.Mutex
-	active    int       // 進行中の呼び出しと, 開いたままのストリームの数
-	idleSince time.Time // active が最後に 0 になった時刻
+	active    int         // 進行中の呼び出しと, 開いたままのストリームの数
+	idleSince time.Time   // active が最後に 0 になった時刻
+	idle      *time.Timer // active が 0 になってから IdleTimeout 後に stopIdle を呼ぶ. 子プロセスごとに 1 つを使い回す.
 }
 
 // New は, 子プロセスを起動せずに Proxy を返す.
@@ -122,8 +123,7 @@ func (p *Proxy) start(ctx context.Context) (*child, error) {
 	c := &child{process: process, disconnected: make(chan struct{}), handles: &handles{calls: make(map[string]any)}}
 	// 接続の切れた子プロセスは使えないので止め, 次の呼び出しで起動し直す.
 	watched := &watchedConn{Conn: call, closed: sync.OnceFunc(func() {
-		c.broken.Store(true)
-		close(c.disconnected)
+		c.lost()
 		go process.Stop()
 	})}
 	// ping の時間切れでは, HTTP/2 が接続を閉じる前に呼び出し元が戻り得る.
