@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -158,9 +159,20 @@ func stopLocked(session string, lock *os.File) error {
 		}
 		if leftover(pid, string(recorded)) {
 			killGroup(pid)
+			waitGroup(pid)
 		}
 	}
 	return errors.Join(append(errs, os.RemoveAll(session))...)
+}
+
+// stopTimeout は, 強制終了したグループが終わるのを待つ時間の上限. テストでは短くする.
+var stopTimeout = 5 * time.Second
+
+// waitGroup は, 強制終了したグループの全てのプロセスが終わり, 使っていたファイルを手放すまで待つ. 終わらないプロセスのために, 起動を止め続けない. 親に回収されていないプロセス (ゾンビ) があると, 上限まで待つ.
+func waitGroup(pid int) {
+	for deadline := time.Now().Add(stopTimeout); syscall.Kill(-pid, 0) == nil && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // leftover は, プロセス pid が, recorded に記録された子プロセスかを返す. そうなら, その番号のグループは, 子プロセスを起動した時に作ったものである.

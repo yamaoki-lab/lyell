@@ -4,6 +4,7 @@ package child_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -95,7 +96,10 @@ func TestServer_StopsLeftoversOfCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "次に起動しても, 残った子プロセスが終わらない", ended(pid))
+	// 戻った時には, 子プロセスが使っていたファイルを手放している.
+	if !ended(pid)() {
+		t.Error("Open が戻った時に, 残った子プロセスが終わっていません")
+	}
 	if err := createEmpty(s); err != nil {
 		t.Errorf("後片付けの後の CreateItem() error = %v", err)
 	}
@@ -104,5 +108,32 @@ func TestServer_StopsLeftoversOfCrash(t *testing.T) {
 	}
 	if left, err := os.ReadDir(filepath.Join(dir, "lyell.db-children")); err != nil || len(left) != 0 {
 		t.Errorf("サーバを閉じた後の子プロセスの記録 = %v, %v, want 空", left, err)
+	}
+}
+
+// 記録も後片付けもできなくても, サーバは起動し, 子プロセスを使える.
+func TestServer_ContinuesWithoutLedger(t *testing.T) {
+	dir := t.TempDir()
+	// 記録のディレクトリを作成も読み取りもできないようにする.
+	if err := os.WriteFile(filepath.Join(dir, "lyell.db-children"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	cfg := leftoverConfig(dir)
+	cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	s, err := server.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createEmpty(s); err != nil {
+		t.Errorf("CreateItem() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+	for _, want := range []string{"後片付けに失敗した", "子プロセスを記録できなかった"} {
+		if n := strings.Count(log.String(), want); n != 1 {
+			t.Errorf("警告 %q が %d 回, want 1 回:\n%s", want, n, &log)
+		}
 	}
 }

@@ -85,6 +85,10 @@ func TestStopLeftovers_AfterCrash(t *testing.T) {
 	if err := StopLeftovers(dir); err != nil {
 		t.Fatal(err)
 	}
+	// 戻った時には, 使っていたファイルを手放している.
+	if err := syscall.Kill(-child, 0); err == nil {
+		t.Error("StopLeftovers が戻った時に, 子プロセスのグループが残っています")
+	}
 	wantGone(t, child)
 	wantGone(t, grandchild)
 	wantEntries(t, dir, 0)
@@ -105,13 +109,24 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 		{"グループのリーダでない", func(*identity) {}, true, syscall.SIGTERM},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			// 終わったらすぐ回収する. ゾンビが残ると, StopLeftovers は上限まで待つ.
+			var waits []chan struct{}
 			process := func(group int) *exec.Cmd {
 				cmd := exec.Command("/bin/sleep", "60")
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: group}
 				if err := cmd.Start(); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+				waited := make(chan struct{})
+				go func() {
+					_ = cmd.Wait()
+					close(waited)
+				}()
+				waits = append(waits, waited)
+				t.Cleanup(func() {
+					_ = cmd.Process.Kill()
+					<-waited
+				})
 				return cmd
 			}
 			group := 0
@@ -135,8 +150,13 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 			}
 			wantEntries(t, dir, 0)
 			// 止められていなければ, 後から送る SIGTERM で終わる.
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			_ = cmd.Wait()
+			waited := waits[len(waits)-1]
+			select {
+			case <-waited:
+			default:
+				_ = cmd.Process.Signal(syscall.SIGTERM)
+				<-waited
+			}
 			if got := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); got != tt.want {
 				t.Errorf("プロセスを終わらせたシグナル = %v, want %v", got, tt.want)
 			}
@@ -242,6 +262,33 @@ func TestStopLeftovers_AlreadyStopped(t *testing.T) {
 	}
 	if err := stopLocked(session, lock); err != nil {
 		t.Errorf("stopLocked() = %v, want nil", err)
+	}
+}
+
+// 回収されないプロセスが残っても, 待ち続けない.
+func TestStopLeftovers_GivesUpWaiting(t *testing.T) {
+	timeout := stopTimeout
+	stopTimeout = time.Millisecond
+	t.Cleanup(func() { stopTimeout = timeout })
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+	id, err := identify(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// 回収するまで, 強制終了したプロセスはゾンビとして残る.
+	writeSession(t, filepath.Join(dir, sessionPrefix+"dead"), true, map[int]string{cmd.Process.Pid: id.start + "\n" + id.path})
+	if err := StopLeftovers(dir); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if got := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); got != syscall.SIGKILL {
+		t.Errorf("プロセスを終わらせたシグナル = %v, want SIGKILL", got)
 	}
 }
 
