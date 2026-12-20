@@ -225,7 +225,7 @@ func (p *Proxy) Open(ctx context.Context, req extension.OpenRequest) (extension.
 	streamCtx, cancel := context.WithCancel(ctx)
 	s := &openStream{finish: sync.OnceFunc(func() { cancel(); end() })}
 	stream, err := c.client.Open(streamCtx, connect.NewRequest(&childprocessv1alpha1.OpenRequest{
-		CallId: id, Revision: req.Revision, HeadOnly: req.HeadOnly, DerivedFromHeads: req.DerivedFromHeads,
+		CallId: id, Revision: req.Revision, HeadOnly: req.HeadOnly, DerivedFromHeads: req.DerivedFromHeads, AsItem: req.AsItem,
 	}))
 	if err != nil {
 		s.finish()

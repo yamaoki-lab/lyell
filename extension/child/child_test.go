@@ -386,6 +386,9 @@ func openHeaders(req extension.OpenRequest, path string) (extension.OpenResult, 
 	if req.DerivedFromHeads["source"] != "head" {
 		return extension.OpenResult{}, errors.New("derived_from の head が届かなかった")
 	}
+	if !req.AsItem {
+		return extension.OpenResult{}, errors.New("item として開いたことが届きませんでした")
+	}
 	policy := "default-src 'none'"
 	result := extension.OpenResult{ContentSecurityPolicy: &policy}
 	if path == "saved" {
@@ -409,7 +412,7 @@ func TestOpenHeaders(t *testing.T) {
 			if mode == "saved" {
 				path = mode
 			}
-			result, err := proxy.Open(t.Context(), extension.OpenRequest{Revision: revision("headers " + path), HeadOnly: mode == "head", DerivedFromHeads: map[string]string{"source": "head"}})
+			result, err := proxy.Open(t.Context(), extension.OpenRequest{Revision: revision("headers " + path), HeadOnly: mode == "head", DerivedFromHeads: map[string]string{"source": "head"}, AsItem: true})
 			if err != nil {
 				t.Fatal(err)
 			}

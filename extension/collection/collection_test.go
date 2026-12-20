@@ -129,10 +129,10 @@ func (f fixture) mustCreate(refs ...*collectionv1alpha1.Reference) *apiv1alpha1.
 	return item
 }
 
-// wantListing は, revision を開いて得られる一覧を確かめる.
-func (f fixture) wantListing(name, revision string, want ...*collectionv1alpha1.ListingEntry) {
+// wantListing は, path ("revisions/{id}" か "items/{id}") の中身を開いて得られる一覧を確かめる.
+func (f fixture) wantListing(name, path string, want ...*collectionv1alpha1.ListingEntry) {
 	f.t.Helper()
-	resp, body := f.do("GET", "revisions/"+revision+"/content", "")
+	resp, body := f.do("GET", path+"/content", "")
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
 		f.t.Fatalf("%s: 応答 = %d %q %s", name, resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
@@ -189,29 +189,34 @@ func TestCollection_Listing(t *testing.T) {
 		return &collectionv1alpha1.ListingEntry{ItemId: a.GetId(), RevisionId: revision, Pinned: pinned, Tags: tags, Available: true, Kind: asset, Name: name}
 	}
 	absent := []*collectionv1alpha1.ListingEntry{{ItemId: missingItem}, {RevisionId: missingRevision, Pinned: true}}
-	f.wantListing("作成直後", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
-		entry(a.GetHead(), "a", false, "main", "main"), entry(a.GetHead(), "a", true), entry(a.GetHead(), "a", false),
-	}, absent...)...)
+	listing := func(revision, name string) []*collectionv1alpha1.ListingEntry {
+		return append([]*collectionv1alpha1.ListingEntry{
+			entry(revision, name, false, "main", "main"), entry(a.GetHead(), "a", true), entry(revision, name, false),
+		}, absent...)
+	}
+	created := listing(a.GetHead(), "a")
+	f.wantListing("作成直後の revision", "revisions/"+c.GetHead(), created...)
+	f.wantListing("作成直後の item", "items/"+c.GetId(), created...)
 
-	// コレクションの head は item の現在の head を, 固定された参照は元の revision を示す.
+	// revision の ID で開くと, それがコレクションの head でも, 記録された revision を示す. item として開くと, 現在の head を示す. 固定された参照は, どちらでも元の revision を示す.
 	moved := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: a.GetId(), ExpectedHead: a.GetHead(), Content: &apiv1alpha1.RevisionContent{Name: "moved"}})
-	f.wantListing("参照先の更新後の head", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
-		entry(moved, "moved", false, "main", "main"), entry(a.GetHead(), "a", true), entry(moved, "moved", false),
-	}, absent...)...)
+	f.wantListing("参照先の更新後の head の revision", "revisions/"+c.GetHead(), created...)
+	f.wantListing("参照先の更新後の item", "items/"+c.GetId(), listing(moved, "moved")...)
 
-	// 古い revision は, 作成した時点で解決された revision を示す.
+	// コレクションの revision を追加しても, 前の revision は同じ revision を示す.
 	content, links := f.build(following(a.GetId()))
 	next := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: c.GetId(), ExpectedHead: c.GetHead(), Content: content, Links: links})
-	f.wantListing("コレクションの新しい head", next, entry(moved, "moved", false))
-	f.wantListing("コレクションの古い revision", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{
-		entry(a.GetHead(), "a", false, "main", "main"), entry(a.GetHead(), "a", true), entry(a.GetHead(), "a", false),
-	}, absent...)...)
+	f.wantListing("コレクションの新しい head", "revisions/"+next, entry(moved, "moved", false))
+	f.wantListing("コレクションの古い revision", "revisions/"+c.GetHead(), created...)
+	again := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: a.GetId(), ExpectedHead: moved, Content: &apiv1alpha1.RevisionContent{Name: "again"}})
+	f.wantListing("もう一度更新した後の新しい head の revision", "revisions/"+next, entry(moved, "moved", false))
+	f.wantListing("もう一度更新した後の item", "items/"+c.GetId(), entry(again, "again", false))
 
 	f.exec("UPDATE revisions SET created_at = NULL, author_user = NULL, author_machine = NULL, blob_sha256 = NULL, blob_size = NULL, body = NULL WHERE id = ?", a.GetHead())
 	thinned := func(pinned bool, tags ...string) *collectionv1alpha1.ListingEntry {
 		return &collectionv1alpha1.ListingEntry{ItemId: a.GetId(), RevisionId: a.GetHead(), Pinned: pinned, Tags: tags}
 	}
-	f.wantListing("間引かれた参照先", c.GetHead(), append([]*collectionv1alpha1.ListingEntry{thinned(false, "main", "main"), thinned(true), thinned(false)}, absent...)...)
+	f.wantListing("間引かれた参照先", "revisions/"+c.GetHead(), append([]*collectionv1alpha1.ListingEntry{thinned(false, "main", "main"), thinned(true), thinned(false)}, absent...)...)
 
 	if resp, body := f.do("HEAD", "items/"+c.GetId()+"/content", ""); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" || len(body) != 0 {
 		t.Errorf("HEAD = %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
@@ -251,8 +256,10 @@ func TestCollection_Cycle(t *testing.T) {
 	second := f.mustCreate(following(first.GetId()))
 	content, links := f.build(following(second.GetId()))
 	head := f.commit(&apiv1alpha1.CommitRevisionRequest{ItemId: first.GetId(), ExpectedHead: first.GetHead(), Content: content, Links: links})
-	f.wantListing("1 つ目", head, &collectionv1alpha1.ListingEntry{ItemId: second.GetId(), RevisionId: second.GetHead(), Available: true, Kind: extensionKind})
-	f.wantListing("2 つ目", second.GetHead(), &collectionv1alpha1.ListingEntry{ItemId: first.GetId(), RevisionId: head, Available: true, Kind: extensionKind})
+	f.wantListing("1 つ目", "revisions/"+head, &collectionv1alpha1.ListingEntry{ItemId: second.GetId(), RevisionId: second.GetHead(), Available: true, Kind: extensionKind})
+	// 2 つ目を作った時の 1 つ目の head を示す.
+	f.wantListing("2 つ目の revision", "revisions/"+second.GetHead(), &collectionv1alpha1.ListingEntry{ItemId: first.GetId(), RevisionId: first.GetHead(), Available: true, Kind: extensionKind})
+	f.wantListing("2 つ目の item", "items/"+second.GetId(), &collectionv1alpha1.ListingEntry{ItemId: first.GetId(), RevisionId: head, Available: true, Kind: extensionKind})
 }
 
 func TestCollection_Validate(t *testing.T) {

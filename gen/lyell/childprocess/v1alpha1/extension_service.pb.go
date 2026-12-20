@@ -380,8 +380,10 @@ type OpenRequest struct {
 	HeadOnly bool `protobuf:"varint,3,opt,name=head_only,json=headOnly,proto3" json:"head_only,omitempty"`
 	// derived_from_heads は, derived_from のリンク先の item の ID と, その head の revision の ID.
 	DerivedFromHeads map[string]string `protobuf:"bytes,4,rep,name=derived_from_heads,json=derivedFromHeads,proto3" json:"derived_from_heads,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// as_item は, revision を item の head として開いたことを表す (items/{id}/content). false なら, revision の ID で開いたことを表す (revisions/{id}/content). 拡張機能の出力として続けて開く場合も false.
+	AsItem        bool `protobuf:"varint,5,opt,name=as_item,json=asItem,proto3" json:"as_item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OpenRequest) Reset() {
@@ -440,6 +442,13 @@ func (x *OpenRequest) GetDerivedFromHeads() map[string]string {
 		return x.DerivedFromHeads
 	}
 	return nil
+}
+
+func (x *OpenRequest) GetAsItem() bool {
+	if x != nil {
+		return x.AsItem
+	}
+	return false
 }
 
 // OpenResponse は, Open のレスポンス.
@@ -814,12 +823,13 @@ const file_lyell_childprocess_v1alpha1_extension_service_proto_rawDesc = "" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x128\n" +
 	"\brevision\x18\x02 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\"R\n" +
 	"\x10ValidateResponse\x12>\n" +
-	"\afailure\x18\x01 \x01(\v2$.lyell.childprocess.v1alpha1.FailureR\afailure\"\xb0\x02\n" +
+	"\afailure\x18\x01 \x01(\v2$.lyell.childprocess.v1alpha1.FailureR\afailure\"\xc9\x02\n" +
 	"\vOpenRequest\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x128\n" +
 	"\brevision\x18\x02 \x01(\v2\x1c.lyell.api.v1alpha1.RevisionR\brevision\x12\x1b\n" +
 	"\thead_only\x18\x03 \x01(\bR\bheadOnly\x12l\n" +
-	"\x12derived_from_heads\x18\x04 \x03(\v2>.lyell.childprocess.v1alpha1.OpenRequest.DerivedFromHeadsEntryR\x10derivedFromHeads\x1aC\n" +
+	"\x12derived_from_heads\x18\x04 \x03(\v2>.lyell.childprocess.v1alpha1.OpenRequest.DerivedFromHeadsEntryR\x10derivedFromHeads\x12\x17\n" +
+	"\aas_item\x18\x05 \x01(\bR\x06asItem\x1aC\n" +
 	"\x15DerivedFromHeadsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb1\x01\n" +

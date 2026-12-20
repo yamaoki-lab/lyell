@@ -288,7 +288,7 @@ type ListingEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// item_id は, 参照先の item の ID. 固定された参照先の revision がこのマシンに無い場合は空.
 	ItemId string `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
-	// revision_id は, 解決先の revision の ID. 固定された参照では, 参照先そのもの. item への参照では, コレクションの head を開いた場合は item の現在の head, 古い revision を開いた場合は記録された revision. 解決できない場合は空.
+	// revision_id は, 解決先の revision の ID. 固定された参照では, 参照先そのもの. item への参照では, コレクションを item として開いた場合 (items/{id}/content) は item の現在の head, revision の ID で開いた場合 (revisions/{id}/content) は, その revision が head であっても記録された revision. 解決できない場合は空.
 	RevisionId string `protobuf:"bytes,2,opt,name=revision_id,json=revisionId,proto3" json:"revision_id,omitempty"`
 	// pinned は, revision に固定された参照であること. false なら item の head に追従する.
 	Pinned bool `protobuf:"varint,3,opt,name=pinned,proto3" json:"pinned,omitempty"`

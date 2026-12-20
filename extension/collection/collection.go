@@ -1,7 +1,8 @@
 // Package collection は, 他の item への参照の一覧を持つ item (コレクション) の, 公式の拡張機能を提供する.
 //
-// 参照は, 特定の revision に固定されたものか, item の head に追従するもののどちらかである. 固定された参照の参照先は変わらない. item への参照は, コレクションの head を開くと, その item の現在の head に解決される.
-// コレクションの revision には, 作成した時点で item への参照がどの revision に解決されたかも記録する. 古い revision を開くと記録された revision に解決されるので, 作成当時の状態を再現できる.
+// 参照は, 特定の revision に固定されたものか, item の head に追従するもののどちらかである. 固定された参照の参照先は変わらない. item への参照は, コレクションを item として開くと (items/{id}/content), その item の現在の head に解決される.
+// コレクションの revision には, 作成した時点で item への参照がどの revision に解決されたかも記録する. revision の ID で開くと (revisions/{id}/content), その revision がコレクションの head であっても, 記録された revision に解決される. そのため, コレクションの revision に固定した参照から, 作成当時の状態を再現できる. 拡張機能が出力として返したコレクションも, revision の ID で開いたものとして扱う.
+// コレクションの最新の内容は, items/{id}/content で読む.
 //
 // 参照先は, 必須リンクとしても宣言する. GC や転送は, コレクションを知らなくても, リンクだけで参照先を保持できる.
 //
@@ -103,13 +104,9 @@ func (collection) Open(ctx context.Context, req extension.OpenRequest) (extensio
 	if err != nil {
 		return extension.OpenResult{}, err
 	}
-	head, err := req.Handle.Read(ctx, itemTarget(req.Revision.GetItemId()))
-	if err != nil {
-		return extension.OpenResult{}, err
-	}
 	listing := &collectionv1alpha1.Listing{Format: data.GetFormat()}
 	for _, ref := range data.GetReferences() {
-		entry, err := list(ctx, req.Handle, ref, head.GetId() == req.Revision.GetId())
+		entry, err := list(ctx, req.Handle, ref, req.AsItem)
 		if err != nil {
 			return extension.OpenResult{}, err
 		}
