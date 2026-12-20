@@ -71,6 +71,69 @@ func Build(ctx context.Context, heads Heads, format string, references []*collec
 	return encoded, links, nil
 }
 
+// Snapshot は, API のクライアント client で, コレクションの item itemID の現在の状態を記録した revision の ID を返す.
+// head の revision に記録された解決先が全て対応する item の現在の head と同じなら, revision を追加せずに head を返す. そうでなければ, 同じ参照を持ち, 現在の head を解決先として記録した revision を追加する. item への参照は, その後も head に追従する.
+// 記録するのは直接の参照だけである. 入れ子になったコレクションは, その現在の head の revision を記録するので, 中の item は, その revision に記録されたものになる. 内側のコレクションの現在の状態も必要なら, 最も内側のコレクションから順に呼ぶ.
+// 参照先の item がこのマシンに無ければ, Build と同じく, 解決先なしとして記録する. 前の revision に解決先の記録があれば, 違いがあるものとして revision を追加する.
+// 必須リンク以外のリンク, 名前, 形式, タグは引き継ぐ. 途中で別の更新が入って head が動いたら, 新しい head からやり直す.
+func Snapshot(ctx context.Context, client apiv1alpha1connect.ItemServiceClient, itemID string) (string, error) {
+	for {
+		item, err := client.GetItem(ctx, connect.NewRequest(&apiv1alpha1.GetItemRequest{Id: itemID}))
+		if err != nil {
+			return "", err
+		}
+		if ext := item.Msg.GetItem().GetExtension(); ext != Name {
+			return "", fmt.Errorf("item %s は, コレクションではなく %q の item です", itemID, ext)
+		}
+		head := item.Msg.GetItem().GetHead()
+		rev, err := client.GetRevision(ctx, connect.NewRequest(&apiv1alpha1.GetRevisionRequest{Id: head}))
+		if err != nil {
+			return "", err
+		}
+		recorded, err := parse(rev.Msg.GetRevision())
+		if err != nil {
+			return "", err
+		}
+		data, links, err := Build(ctx, ClientHeads(client), recorded.GetFormat(), recorded.GetReferences())
+		if err != nil {
+			return "", err
+		}
+		current := &collectionv1alpha1.Collection{}
+		if err := proto.Unmarshal(data, current); err != nil {
+			return "", err
+		}
+		if sameResolved(recorded, current) {
+			return head, nil
+		}
+		for _, link := range rev.Msg.GetRevision().GetLinks().GetLinks() {
+			if link.GetType() != apiv1alpha1.LinkType_LINK_TYPE_REQUIRED {
+				links = append(links, link)
+			}
+		}
+		// extension_data だけを変え, 名前は引き継ぐ.
+		committed, err := client.CommitRevision(ctx, connect.NewRequest(&apiv1alpha1.CommitRevisionRequest{
+			ItemId: itemID, ExpectedHead: head, Content: &apiv1alpha1.RevisionContent{ExtensionData: data}, Links: &apiv1alpha1.LinkList{Links: links},
+		}))
+		if connect.CodeOf(err) == connect.CodeAborted {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return committed.Msg.GetRevision().GetId(), nil
+	}
+}
+
+// sameResolved は, 同じ参照の一覧である a と b で, item への参照の解決先が全て同じかを返す.
+func sameResolved(a, b *collectionv1alpha1.Collection) bool {
+	for i, ref := range a.GetReferences() {
+		if ref.GetItem().GetResolvedRevisionId() != b.GetReferences()[i].GetItem().GetResolvedRevisionId() {
+			return false
+		}
+	}
+	return true
+}
+
 // targetKey は, 比較できる形のリンク先.
 type targetKey struct {
 	item bool
