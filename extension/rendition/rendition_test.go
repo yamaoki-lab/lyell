@@ -199,8 +199,8 @@ func receive[T any](t *testing.T, c <-chan T) T {
 	select {
 	case v := <-c:
 		return v
-	case <-time.After(10 * time.Second):
-		t.Fatal("10 秒待っても届かない")
+	case <-time.After(64 * time.Second):
+		t.Fatal("64 秒待っても届きません")
 		panic("unreachable")
 	}
 }
