@@ -30,9 +30,13 @@ func (p *Proxy) begin(ctx context.Context, handle any) (c *child, callID string,
 		endLending()
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.active--; c.active == 0 {
+		if c.active--; c.active == 0 && !c.broken.Load() {
 			c.idleSince = time.Now()
-			time.AfterFunc(p.cfg.IdleTimeout, func() { p.stopIdle(c) })
+			if c.idle == nil {
+				c.idle = time.AfterFunc(p.cfg.IdleTimeout, func() { p.stopIdle(c) })
+			} else {
+				c.idle.Reset(p.cfg.IdleTimeout)
+			}
 		}
 	}), nil
 }
@@ -74,11 +78,23 @@ func (p *Proxy) failed() {
 	}
 }
 
+// lost は, 接続が切れた子プロセスを使えなくし, アイドルタイマを止める.
+func (c *child) lost() {
+	c.broken.Store(true)
+	close(c.disconnected)
+	// broken を設定してから止めるので, 終わったばかりの呼び出しがタイマを再び動かすことはない.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.idle != nil {
+		c.idle.Stop()
+	}
+}
+
 // stopIdle は, IdleTimeout の間使われなかった子プロセスを止める. 次に必要になった時に起動する.
 func (p *Proxy) stopIdle(c *child) {
 	p.turn <- struct{}{}
 	defer func() { <-p.turn }()
-	// active は p.turn を持っている時にだけ増えるので, 確かめた後に呼び出しが始まることは無い.
+	// active は p.turn を持っている時にだけ増えるので, 確認した後に呼び出しが始まることはない. 発火したタイマが p.turn を待つ間に, 別の呼び出しが始まって終わることがあるので, idleSince も確かめる.
 	c.mu.Lock()
 	idle := c.active == 0 && time.Since(c.idleSince) >= p.cfg.IdleTimeout
 	c.mu.Unlock()

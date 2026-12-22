@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
@@ -84,6 +85,10 @@ func TestStopLeftovers_AfterCrash(t *testing.T) {
 	if err := StopLeftovers(dir); err != nil {
 		t.Fatal(err)
 	}
+	// 戻った時には, 使っていたファイルを手放している.
+	if err := syscall.Kill(-child, 0); err == nil {
+		t.Error("StopLeftovers が戻った時に, 子プロセスのグループが残っています")
+	}
 	wantGone(t, child)
 	wantGone(t, grandchild)
 	wantEntries(t, dir, 0)
@@ -104,13 +109,24 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 		{"グループのリーダでない", func(*identity) {}, true, syscall.SIGTERM},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			// 終わったらすぐ回収する. ゾンビが残ると, StopLeftovers は上限まで待つ.
+			var waits []chan struct{}
 			process := func(group int) *exec.Cmd {
 				cmd := exec.Command("/bin/sleep", "60")
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: group}
 				if err := cmd.Start(); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+				waited := make(chan struct{})
+				go func() {
+					_ = cmd.Wait()
+					close(waited)
+				}()
+				waits = append(waits, waited)
+				t.Cleanup(func() {
+					_ = cmd.Process.Kill()
+					<-waited
+				})
 				return cmd
 			}
 			group := 0
@@ -118,7 +134,7 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 				group = process(0).Process.Pid
 			}
 			cmd := process(group)
-			id, err := identify(cmd.Process.Pid)
+			id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,12 +150,145 @@ func TestStopLeftovers_OnlyRecorded(t *testing.T) {
 			}
 			wantEntries(t, dir, 0)
 			// 止められていなければ, 後から送る SIGTERM で終わる.
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			_ = cmd.Wait()
+			waited := waits[len(waits)-1]
+			select {
+			case <-waited:
+			default:
+				_ = cmd.Process.Signal(syscall.SIGTERM)
+				<-waited
+			}
 			if got := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); got != tt.want {
 				t.Errorf("プロセスを終わらせたシグナル = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// sleeper は, 自分のグループで動くプロセスを起動し, 記録の内容を返す. ended は, プロセスに SIGTERM を送り, 終わらせたシグナルを返す. すでに終わっていれば, 送らない.
+func sleeper(t *testing.T) (pid int, record string, ended func() syscall.Signal) {
+	t.Helper()
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// 終わったらすぐ回収し, ゾンビとして残さない.
+	waited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-waited
+	})
+	id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid, id.start + "\n" + id.path, func() syscall.Signal {
+		select {
+		case <-waited:
+		default:
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			<-waited
+		}
+		return cmd.ProcessState.Sys().(syscall.WaitStatus).Signal()
+	}
+}
+
+// writeSession は, クラッシュした Lyell が残した記録を作る. lock が false なら, 作成中のものにする.
+func writeSession(t *testing.T, session string, lock bool, records map[int]string) {
+	t.Helper()
+	errs := []error{os.Mkdir(session, 0o700)}
+	if lock {
+		errs = append(errs, os.WriteFile(filepath.Join(session, lockName), nil, 0o600))
+	}
+	for pid, record := range records {
+		errs = append(errs, os.WriteFile(filepath.Join(session, strconv.Itoa(pid)), []byte(record), 0o600))
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 全てのセッションの全ての記録を処理し, クラッシュした Lyell のセッションでないものには触れない.
+func TestStopLeftovers_EverySession(t *testing.T) {
+	dir := t.TempDir()
+	if err := StopLeftovers(filepath.Join(dir, "missing")); err != nil {
+		t.Errorf("記録のディレクトリが無い時の StopLeftovers() = %v", err)
+	}
+	var stopped, kept []func() syscall.Signal
+	records := func(n int, ended *[]func() syscall.Signal) map[int]string {
+		m := map[int]string{}
+		for range n {
+			pid, record, e := sleeper(t)
+			m[pid] = record
+			*ended = append(*ended, e)
+		}
+		return m
+	}
+	writeSession(t, filepath.Join(dir, sessionPrefix+"a"), true, records(2, &stopped))
+	writeSession(t, filepath.Join(dir, sessionPrefix+"b"), true, records(2, &stopped))
+	writeSession(t, filepath.Join(dir, sessionPrefix+"creating"), false, records(1, &kept))
+	writeSession(t, filepath.Join(dir, "other"), true, records(1, &kept))
+	if err := StopLeftovers(dir); err != nil {
+		t.Fatal(err)
+	}
+	wantEntries(t, dir, 2)
+	for i, ended := range stopped {
+		if got := ended(); got != syscall.SIGKILL {
+			t.Errorf("記録した %d 番目のプロセスを終わらせたシグナル = %v, want SIGKILL", i, got)
+		}
+	}
+	for i, ended := range kept {
+		if got := ended(); got != syscall.SIGTERM {
+			t.Errorf("触れないはずの %d 番目のプロセスを終わらせたシグナル = %v, want SIGTERM", i, got)
+		}
+	}
+}
+
+// ロックのファイルを開いてからロックを取るまでの間に, 別の Lyell が後片付けを終えても, エラーにしない.
+func TestStopLeftovers_AlreadyStopped(t *testing.T) {
+	session := filepath.Join(t.TempDir(), sessionPrefix+"dead")
+	writeSession(t, session, true, nil)
+	lock, err := os.Open(filepath.Join(session, lockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := os.RemoveAll(session); err != nil {
+		t.Fatal(err)
+	}
+	if err := stopLocked(session, lock); err != nil {
+		t.Errorf("stopLocked() = %v, want nil", err)
+	}
+}
+
+// 回収されないプロセスが残っても, 待ち続けない.
+func TestStopLeftovers_GivesUpWaiting(t *testing.T) {
+	timeout := stopTimeout
+	stopTimeout = time.Millisecond
+	t.Cleanup(func() { stopTimeout = timeout })
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+	id, err := identifyAfterExec(cmd.Process.Pid, "/bin/sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// 回収するまで, 強制終了したプロセスはゾンビとして残る.
+	writeSession(t, filepath.Join(dir, sessionPrefix+"dead"), true, map[int]string{cmd.Process.Pid: id.start + "\n" + id.path})
+	if err := StopLeftovers(dir); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if got := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); got != syscall.SIGKILL {
+		t.Errorf("プロセスを終わらせたシグナル = %v, want SIGKILL", got)
 	}
 }
 
@@ -183,6 +332,36 @@ func TestLedger_ForgetsEndedChildren(t *testing.T) {
 		t.Error(err)
 	}
 	wantEntries(t, dir, 0)
+}
+
+// collectGarbage は, 今は参照されていないオブジェクトを回収し, そのファイナライザを全て実行させる.
+func collectGarbage() {
+	for range 2 {
+		done := make(chan struct{})
+		// 小さすぎるオブジェクトは, 他とまとめて確保され, ファイナライザが実行されないことがある.
+		runtime.SetFinalizer(new([64]byte), func(*[64]byte) { close(done) })
+		runtime.GC()
+		<-done
+	}
+}
+
+// 子プロセスが動いている間は, 呼び出し側が Ledger を手放してもロックを持ち続ける.
+func TestLedger_KeepsLockWhileChildRuns(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "children")
+	p, err := Start(Command{Path: os.Args[0], Args: []string{"child-wait"}, Ledger: NewLedger(dir), Unrecorded: func(err error) { t.Error(err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Stop)
+	pid := readPID(t, p)
+	collectGarbage()
+	if err := StopLeftovers(dir); err != nil {
+		t.Fatal(err)
+	}
+	wantEntries(t, dir, 1)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Errorf("動いている子プロセスが止められました: %v", err)
+	}
 }
 
 // 記録できなくても, 子プロセスは使える.

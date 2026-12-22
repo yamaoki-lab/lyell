@@ -122,7 +122,7 @@ func (c Command) record(pid int) (forget func()) {
 	if c.Ledger == nil {
 		return func() {}
 	}
-	forget, err := c.Ledger.add(pid)
+	forget, err := c.Ledger.add(pid, c.Path)
 	if err != nil {
 		if c.Unrecorded != nil {
 			c.Unrecorded(err)
