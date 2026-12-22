@@ -3,6 +3,7 @@ package rendition
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -12,12 +13,8 @@ import (
 	collectionv1alpha1 "github.com/yamaoki-lab/lyell/gen/lyell/collection/v1alpha1"
 )
 
-// inputChangedError は, ジョブを投入してから始まるまでに入力が変わり, 必要な出力のキーが key に変わったこと.
-type inputChangedError struct{ key []byte }
-
-func (*inputChangedError) Error() string {
-	return "入力が変わったため, 新しい入力で作り直します"
-}
+// errInputChanged は, ジョブを投入してから始まるまでに入力が変わったことを表す. 新しいキーは, tracker で待っている Open に伝える.
+var errInputChanged = errors.New("入力が変わったため, 新しい入力で作り直します")
 
 // MakeRequest は, 出力を生成するジョブで Make に渡す引数. 入力は Box のハンドルの LendBlob で, 作業ディレクトリは WorkDir で借りる.
 type MakeRequest struct {
@@ -78,7 +75,9 @@ func (b *base) RunJob(ctx context.Context, req extension.JobRequest) error {
 		return inputMissing(err)
 	}
 	if !bytes.Equal(key, req.Key) {
-		return &inputChangedError{key: key}
+		// Open は, このハンドルでは古い head しか読めないので, ジョブが計算したキーでやり直す. 子プロセスではエラーが文だけになって Lyell から戻るため, 同じプロセスの Open にメモリ上で伝える.
+		b.jobs.changed(req.Key, key)
+		return errInputChanged
 	}
 	// 記録を確かめてから投入するまでに, 前のジョブが完了していることがある.
 	if output, err := findOutput(ctx, req.Handle, key); err != nil || output != "" {

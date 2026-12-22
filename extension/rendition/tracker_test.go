@@ -42,3 +42,41 @@ func TestTracker_Replace(t *testing.T) {
 		t.Errorf("キャンセルの間に待ち始めた Open の次のキー = %q, want new", got)
 	}
 }
+
+// キャンセルに気付いた Open が, 次のキーを受け取れる.
+func TestTracker_ReplaceTellsNextBeforeCancel(t *testing.T) {
+	var tr tracker
+	key := []byte("old")
+	next := tr.wait(key)
+	tr.replace(key, []byte("new"), func() {
+		if got := string(next()); got != "new" {
+			t.Errorf("キャンセルの時の次のキー = %q, want new", got)
+		}
+	})
+}
+
+// 同じジョブを待つ Open の 1 つが抜けても, 残った Open は次のキーを受け取れる.
+func TestTracker_ReplaceAfterOneOpenLeaves(t *testing.T) {
+	var tr tracker
+	key := []byte("old")
+	stays := tr.wait(key)
+	tr.wait(key)()
+	tr.replace(key, []byte("new"), func() {})
+	if got := string(stays()); got != "new" {
+		t.Errorf("残った Open の次のキー = %q, want new", got)
+	}
+}
+
+// 古い revision を開いて待つ Open が残っている間は, そのジョブを不要としない.
+func TestTracker_OutdatedWhileOneOpenWaits(t *testing.T) {
+	var tr tracker
+	key := []byte("old")
+	old := &apiv1alpha1.Revision{ItemId: "item", Id: "r1"}
+	defer tr.start(key, old)()
+	stays := tr.wait(key)
+	defer stays()
+	tr.wait(key)()
+	if got := tr.outdated(&apiv1alpha1.Revision{ItemId: "item", Id: "r2"}, []byte("new")); len(got) != 0 {
+		t.Errorf("outdated() = %q, want 無し", got)
+	}
+}

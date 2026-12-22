@@ -16,7 +16,7 @@ type tracker struct {
 
 type waiters struct {
 	count int
-	next  []byte // ジョブを置き換えるためにキャンセルした時の, 新しいキー
+	next  []byte // ジョブを置き換えるためにキャンセルした時か, 入力が変わってジョブが失敗した時の新しいキー
 }
 
 // start は, ジョブの実行中だけ, そのボックスとキーを記録する. 入力を読む前に呼ぶ. 後に呼ぶと, その間の変更に気付けない.
@@ -75,6 +75,15 @@ func (t *tracker) wait(key []byte) (next func() []byte) {
 			delete(t.waits, string(key))
 		}
 		return w.next
+	}
+}
+
+// changed は, old のジョブを待つ Open に, 入力が変わったことによる次のキーを伝える. ジョブが終わる前に呼ぶ.
+func (t *tracker) changed(old, key []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if w := t.waits[string(old)]; w != nil {
+		w.next = key
 	}
 }
 

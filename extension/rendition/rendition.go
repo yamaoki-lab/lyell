@@ -108,15 +108,12 @@ func (b *base) Open(ctx context.Context, req extension.OpenRequest) (extension.O
 		if err != nil {
 			return extension.OpenResult{}, err
 		}
-		var changed *inputChangedError
 		switch {
 		case job.State == extension.JobDone:
-		case errors.As(job.Err, &changed):
-			// このハンドルでは古い head しか読めないので, ジョブが計算したキーでやり直す.
-			key = changed.key
 		case job.State == extension.JobBlocked:
 			return extension.OpenResult{}, job.Err
-		case job.State == extension.JobCanceled && next != nil:
+		case (job.State == extension.JobFailed || job.State == extension.JobCanceled) && next != nil:
+			// 入力が変わったか, ジョブが置き換えられた.
 			key = next
 		case job.State == extension.JobCanceled:
 			return extension.OpenResult{}, errors.New("レンディションのジョブがキャンセルされました")
