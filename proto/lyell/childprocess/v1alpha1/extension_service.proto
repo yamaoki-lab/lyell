@@ -88,6 +88,8 @@ message OpenRequest {
   bool head_only = 3;
   // derived_from_heads は, derived_from のリンク先の item の ID と, その head の revision の ID.
   map<string, string> derived_from_heads = 4;
+  // as_item は, revision を item の head として開いたことを表す (items/{id}/content). false なら, revision の ID で開いたことを表す (revisions/{id}/content). 拡張機能の出力として続けて開く場合も false.
+  bool as_item = 5;
 }
 
 // OpenResponse は, Open のレスポンス.

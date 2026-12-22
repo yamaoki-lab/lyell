@@ -92,7 +92,7 @@ func (s *service) ReviewRecords(ctx context.Context, req *connect.Request[childp
 
 func (s *service) Open(ctx context.Context, req *connect.Request[childprocessv1alpha1.OpenRequest], stream *connect.ServerStream[childprocessv1alpha1.OpenResponse]) error {
 	result, err := s.ext.Open(ctx, extension.OpenRequest{
-		Revision: req.Msg.GetRevision(), HeadOnly: req.Msg.GetHeadOnly(), DerivedFromHeads: req.Msg.GetDerivedFromHeads(),
+		Revision: req.Msg.GetRevision(), HeadOnly: req.Msg.GetHeadOnly(), DerivedFromHeads: req.Msg.GetDerivedFromHeads(), AsItem: req.Msg.GetAsItem(),
 		Handle: s.handle(ctx, req.Msg.GetCallId()),
 	})
 	if err != nil {

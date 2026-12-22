@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -207,5 +208,25 @@ func TestContent_ResolvesDerivedFromOnce(t *testing.T) {
 	resp, _ := fetch(t, hs, "HEAD", itemsPath+created.Msg.GetItem().GetId()+"/content")
 	if resp.StatusCode != 200 || len(heads) != 1 || heads[input.GetItemId()] != input.GetId() {
 		t.Errorf("開いた結果 = %d, DerivedFromHeads = %v, want 200, %s だけ", resp.StatusCode, heads, input.GetItemId())
+	}
+}
+
+// 拡張機能に, item として開いたかを伝える. 出力は revision の ID で返されるので, item として開いたものとしない.
+func TestContent_ExtensionAsItem(t *testing.T) {
+	s, hs, _ := startContentServer(t, func(ctx context.Context, req extension.OpenRequest) (extension.OpenResult, error) {
+		if string(req.Revision.GetContent().GetExtensionData()) == "output" {
+			resp, err := req.Handle.CreateItem(ctx, &apiv1alpha1.CreateItemRequest{Kind: apiv1alpha1.ItemKind_ITEM_KIND_EXTENSION, Extension: contentExtension})
+			return extension.OpenResult{RevisionID: resp.GetRevision().GetId()}, err
+		}
+		return extension.OpenResult{Stream: io.NopCloser(strings.NewReader(fmt.Sprint(req.AsItem)))}, nil
+	})
+	plain, output := createExtensionItem(t, s, contentExtension, nil), createExtensionItem(t, s, contentExtension, []byte("output"))
+	for _, tt := range []struct{ name, path, want string }{
+		{"item", itemsPath + plain.ID.String(), "true"},
+		{"revision", revisionsPath + plain.Head.String(), "false"},
+		{"item の出力", itemsPath + output.ID.String(), "false"},
+	} {
+		resp, body := fetch(t, hs, "GET", tt.path+"/content")
+		wantResponse(t, tt.name, resp, body, 200, tt.want)
 	}
 }

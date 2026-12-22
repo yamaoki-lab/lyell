@@ -53,7 +53,9 @@ type OpenRequest struct {
 	HeadOnly bool
 	// DerivedFromHeads は, Revision の derived_from のリンクのうち item を指すものについて, Open を呼ぶ前に1回だけ調べた head の revision の ID. キーは item の ID. このマシンに無い item は含まない. Handle の Read も同じ revision を返すので, 読んだ入力と, 出力の元として記録する入力が食い違わない.
 	DerivedFromHeads map[string]string
-	Handle           OpenHandle
+	// AsItem は, Revision を item の head として開いたことを表す (items/{id}/content). false なら, revision の ID で開いたことを表す (revisions/{id}/content). 拡張機能の出力として続けて開く場合も false.
+	AsItem bool
+	Handle OpenHandle
 }
 
 // OpenResult は, 拡張機能が返すストリームと HTTP ヘッダの値, または保存済みの出力.

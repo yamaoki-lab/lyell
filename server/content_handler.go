@@ -51,7 +51,7 @@ func (h *contentHandler) revision(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, invalidArgument("id", err))
 		return
 	}
-	h.open(w, r, id, blobCacheControl, nil, 0)
+	h.open(w, r, id, false, blobCacheControl, nil, 0)
 }
 
 // item は, リクエストが届いた時点の item の head を開く. 最新の中身を 1 回のリクエストで返すため, リダイレクトしない.
@@ -67,11 +67,11 @@ func (h *contentHandler) item(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Location", revisionsPath+item.Head.String()+"/content")
-	h.open(w, r, item.Head, headCacheControl, nil, 0)
+	h.open(w, r, item.Head, true, headCacheControl, nil, 0)
 }
 
-// open は, revision を開く. output は, 拡張機能の出力として開く時に, その拡張機能が返した結果. hops は, ここまでに開いた拡張機能の出力の数.
-func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemstore.ID, blobCache string, output *extension.OpenResult, hops int) {
+// open は, revision を開く. asItem は, item の head として開くかどうか. output は, 拡張機能の出力として開く時に, その拡張機能が返した結果. hops は, ここまでに開いた拡張機能の出力の数.
+func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemstore.ID, asItem bool, blobCache string, output *extension.OpenResult, hops int) {
 	ctx := r.Context()
 	rev, err := h.service.items.Revision(ctx, id)
 	if err != nil {
@@ -104,7 +104,7 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 	// ハンドルは, 拡張機能がストリームを閉じ終えるまで貸し出す.
 	lent := h.service.newOpenHandle(item.Extension, rev)
 	defer lent.close()
-	result, err := h.service.openExtension(ctx, item.Extension, rev, r.Method == http.MethodHead, lent)
+	result, err := h.service.openExtension(ctx, item.Extension, rev, r.Method == http.MethodHead, asItem, lent)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -121,7 +121,8 @@ func (h *contentHandler) open(w http.ResponseWriter, r *http.Request, id itemsto
 		h.fail(w, r, h.service.connectError(ctx, err))
 		return
 	}
-	h.open(w, r, outputID, headCacheControl, &result, hops+1)
+	// 出力は revision の ID で返されるので, 記録された時の状態で開く.
+	h.open(w, r, outputID, false, headCacheControl, &result, hops+1)
 }
 
 // outputRevision は, 拡張機能 name が返した出力の revision を, name が作った item のものか確かめて返す.
@@ -164,7 +165,7 @@ func (h *handle) derivedFromHeads(ctx context.Context, links []itemstore.Link) (
 }
 
 // openExtension は, 拡張機能に revision を開かせる. HEAD 以外では, 必ずストリームがある.
-func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly bool, lent *openHandle) (extension.OpenResult, error) {
+func (s *itemService) openExtension(ctx context.Context, name string, rev itemstore.Revision, headOnly, asItem bool, lent *openHandle) (extension.OpenResult, error) {
 	ext, err := s.extension(name)
 	if err != nil {
 		return extension.OpenResult{}, err
@@ -173,7 +174,7 @@ func (s *itemService) openExtension(ctx context.Context, name string, rev itemst
 	if err != nil {
 		return extension.OpenResult{}, s.connectError(ctx, err)
 	}
-	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly, DerivedFromHeads: heads, Handle: lent})
+	result, err := ext.Open(ctx, extension.OpenRequest{Revision: revisionToProto(rev), HeadOnly: headOnly, DerivedFromHeads: heads, AsItem: asItem, Handle: lent})
 	if err == nil {
 		if err = checkOpenResult(name, result, headOnly); err != nil && result.Stream != nil {
 			_ = result.Stream.Close()
